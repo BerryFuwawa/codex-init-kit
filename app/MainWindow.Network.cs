@@ -54,12 +54,12 @@ public partial class MainWindow {
         if(relayStatus.CanEnable)
             Row(remote,Button("开启远控转发",async()=>await Run("relay-enable","开启远控转发",true),true),UninstallRelayButton());
         else Row(remote,UninstallRelayButton());
-        var model=Card("已保存配置的模型检查","检查官方 CLI 实际读取的配置，界面中尚未保存的地址不参与探针。");
+        var model=Card("已保存配置的模型检查","保存代理后，可在这里测试 Codex 能否连接模型。");
         Pair(model,"检查结果",Core.Value(modelNetworkReport,"modelState","尚未检查"));if(modelNetworkReport!=null){Pair(model,"配置文件",Core.Value(modelNetworkReport,"configurationPath",""));Pair(model,"代理来源",Core.Value(modelNetworkReport,"savedConfiguration",""));Pair(model,"运行时策略",Core.Value(modelNetworkReport,"proxyPolicy",""));}
         Row(model,Button("检查已保存的模型线路",async()=>await CheckModelNetwork(),true),Button("查看检查日志",()=>Navigate("日志"),false));
         var scope=Card("浏览器与 Work","这些连接分别使用各自的网络路径。");
-        Pair(scope,"Work 本机连接","原生 exec-server 的 WSS／Noise 可读取 CLI 的 .env；电脑在线状态仍需在 Work 中验收。");
-        Pair(scope,"桌面应用与浏览器","桌面 HTTP 按系统网络设置；Node WebSocket 可使用已保存的用户代理。桌面与浏览器实际连接仍需分别验收。");
+        Pair(scope,"Work 本机连接","在 Work 的电脑列表中查看这台电脑是否在线。");
+        Pair(scope,"桌面应用与浏览器","桌面应用和浏览器可以分别检查。要验证网页操作，请先检查浏览器组件，再在对话里打开网页。");
         Row(scope,Button("检查浏览器组件",()=>{repairTab=1;Navigate("连接与修复");},false));scope.Children.Add(T("电脑名称与允许控制在 Codex/Work 中直接设置。",12,MutedBrush));
         var diagnostic=Card("诊断助手","CLI 或其他组件异常时，可进一步查看诊断建议。");diagnostic.Children.Add(T(diagnosticAdvice.Length>0?diagnosticAdvice:"诊断只读取状态，不自动执行修复。",12,MutedBrush));Row(diagnostic,Button("开始诊断",async()=>await Run("doctor","诊断助手",false),false));
     }

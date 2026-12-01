@@ -34,16 +34,16 @@ public partial class MainWindow {
         var groups=new[]{new[]{"开始","概览","初始化"},new[]{"维护","连接与修复","CLI 管理","备份与回滚"},new[]{"工具","更新与下载","日志"}};
         foreach(var group in groups){
             var section=new StackPanel{Margin=new Thickness(0,10,0,3)};
-            var header=new Grid{Margin=new Thickness(7,0,5,5)};header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});header.ColumnDefinitions.Add(new ColumnDefinition());
-            var caption=T(group[0],14,TextBrush);caption.FontWeight=FontWeights.SemiBold;caption.Margin=new Thickness(0);header.Children.Add(caption);
+            var header=new Grid{Margin=new Thickness(9,2,8,6)};header.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});header.ColumnDefinitions.Add(new ColumnDefinition());
+            var caption=T(group[0],11,MutedBrush);caption.FontWeight=FontWeights.SemiBold;caption.Margin=new Thickness(0);header.Children.Add(caption);
             var divider=new Border{Height=1,Background=MorandiTheme.Border,Margin=new Thickness(9,0,0,0),VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(divider,1);header.Children.Add(divider);section.Children.Add(header);
-            var children=new StackPanel{Margin=new Thickness(5,0,0,0)};
+            var children=new StackPanel{Margin=new Thickness(0)};
             foreach(var item in group.Skip(1)){
                 var name=item;var button=Button(name,async()=>{Navigate(name);if((name=="CLI 管理"||name=="备份与回滚")&&!preview&&!busy)await RefreshStatusQuietly();},false);
                 button.Style=(Style)Resources["KitNavigation"];button.FontSize=12.5;button.HorizontalAlignment=HorizontalAlignment.Stretch;button.HorizontalContentAlignment=HorizontalAlignment.Left;button.Padding=new Thickness(10,8,5,8);button.Margin=new Thickness(0,1,0,1);button.BorderThickness=new Thickness(0);button.BorderBrush=Brushes.Transparent;
                 children.Children.Add(button);navigation.Add(button);navigationSections[name]=caption;
             }
-            section.Children.Add(new Border{BorderBrush=MorandiTheme.Border,BorderThickness=new Thickness(1,0,0,0),Margin=new Thickness(11,0,0,0),Child=children});nav.Children.Add(section);
+            section.Children.Add(new Border{BorderBrush=MorandiTheme.Border,BorderThickness=new Thickness(0),Margin=new Thickness(0),Child=children});nav.Children.Add(section);
         }
         var foot=new StackPanel{Margin=new Thickness(12,8,12,12)};
         foot.Children.Add(new Border{Height=1,Background=MorandiTheme.Border,Margin=new Thickness(5,0,5,9)});
@@ -56,6 +56,12 @@ public partial class MainWindow {
         var main=new Grid{Margin=new Thickness(19,15,19,12)};main.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});main.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});main.RowDefinitions.Add(new RowDefinition());main.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});main.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});Grid.SetColumn(main,1);layout.Children.Add(main);
         var titles=new StackPanel();heading.FontSize=24;heading.FontWeight=FontWeights.SemiBold;var headingRow=new DockPanel();pageHeadingIcon=new System.Windows.Shapes.Path{Data=UiIcons.For("概览",true),Stroke=Accent,StrokeThickness=1.7,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,Width=22,Height=22,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,10,0),VerticalAlignment=VerticalAlignment.Center};headingRow.Children.Add(pageHeadingIcon);headingRow.Children.Add(heading);titles.Children.Add(headingRow);subtitle.Foreground=MutedBrush;subtitle.FontSize=12;subtitle.TextWrapping=TextWrapping.Wrap;subtitle.Margin=new Thickness(0,4,0,12);titles.Children.Add(subtitle);main.Children.Add(titles);
         Grid.SetRow(pageNavigation,1);main.Children.Add(pageNavigation);
+        content.AddHandler(Expander.ExpandedEvent,new RoutedEventHandler((sender,args)=>{
+            var expander=args.OriginalSource as Expander;
+            if(expander==null||!expander.IsLoaded)return;
+            var body=expander.Template.FindName("ExpandSite",expander) as FrameworkElement;
+            if(body!=null)Motion.Enter(body,preview,160);
+        }));
         pageScroll.Content=content;pageScroll.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;pageScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;Grid.SetRow(pageScroll,2);main.Children.Add(pageScroll);
         wizardActions.Margin=new Thickness(0,8,0,0);Grid.SetRow(wizardActions,3);main.Children.Add(wizardActions);
         var bottom=new StackPanel{Margin=new Thickness(0,9,0,0)};var line=new Grid();line.ColumnDefinitions.Add(new ColumnDefinition());line.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
@@ -78,12 +84,28 @@ public partial class MainWindow {
         var row=new WrapPanel{Margin=new Thickness(0,0,0,10)};for(int i=0;i<labels.Length;i++){int index=i;var button=Button(labels[i],()=>select(index),i==selected);button.Padding=new Thickness(14,7,14,7);button.Margin=new Thickness(0,0,5,0);row.Children.Add(button);}pageNavigation.Children.Add(row);
     }
     void Stages(){
-        var row=new WrapPanel{Margin=new Thickness(0,0,0,9)};var selected=wizard==0?0:wizard==1?1:2;var names=new[]{"1  配置","2  确认","3  执行与结果"};for(int i=0;i<names.Length;i++){var text=T(names[i],12,i==selected?MorandiTheme.OnPrimary:MutedBrush);text.Margin=new Thickness(0);row.Children.Add(new Border{Background=i==selected?MorandiTheme.Primary:Brushes.Transparent,Padding=new Thickness(15,7,15,7),CornerRadius=new CornerRadius(8),Margin=new Thickness(0,0,8,0),Child=text});}pageNavigation.Children.Add(row);
+        var row=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(1,0,0,10)};
+        string[] labels={"配置","确认","执行与结果"};
+        int current=Math.Min(wizard,2);
+        for(int i=0;i<labels.Length;i++){
+            if(i>0)row.Children.Add(new Border{Height=1,Width=22,Background=i<=current?MorandiTheme.Primary:MorandiTheme.Border,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,8,0)});
+            var number=T((i+1).ToString(),11,i==current?MorandiTheme.OnPrimary:MorandiTheme.Accent);
+            number.Margin=new Thickness(0);number.HorizontalAlignment=HorizontalAlignment.Center;number.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(new Border{Width=22,Height=22,CornerRadius=new CornerRadius(11),Background=i==current?MorandiTheme.Primary:MorandiTheme.Panel,Child=number});
+            var label=T(labels[i],12,i==current?TextBrush:MutedBrush);
+            label.Margin=new Thickness(6,0,0,0);label.VerticalAlignment=VerticalAlignment.Center;
+            row.Children.Add(label);
+        }
+        pageNavigation.Children.Add(row);
     }
     void Pair(StackPanel panel,string label,string value){var row=new Grid{Margin=new Thickness(0,4,0,4)};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(125)});row.ColumnDefinitions.Add(new ColumnDefinition());row.Children.Add(T(label,12,MutedBrush));var text=T(value,13,TextBrush);Grid.SetColumn(text,1);row.Children.Add(text);panel.Children.Add(row);}
     void Overview(){
         subtitle.Text="查看当前配置与组件状态";
-        var hero=Card("让 Codex 准备就绪","配置、修复与日常维护");
+        var hero=Card("让 Codex 准备就绪","设置工作目录、网络连接和常用模型。");
+        var cover=(Border)hero.Parent;
+        cover.Background=(Brush)Resources["OverviewWash"];
+        cover.BorderBrush=MorandiTheme.Selection;
+        hero.Margin=new Thickness(20,18,20,16);
         var actions=new Grid();
         actions.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         actions.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
@@ -113,8 +135,8 @@ public partial class MainWindow {
             Grid.SetColumnSpan(guide,separateRow?3:1);
         };
         hero.Children.Add(actions);
-        hero.Children.Add(new TextBlock{Name="DataPreservationNotice",Text="本工具不会初始化数据与对话",FontSize=12,HorizontalAlignment=HorizontalAlignment.Left,TextWrapping=TextWrapping.NoWrap,Foreground=MutedBrush,Margin=new Thickness(0,8,0,0),ToolTip="初始化会备份并重建配置，保留现有对话记录和项目文件。"});
-        var current=Card("当前环境",preview?"设计预览 · 以下为示例，不代表真实检测":status==null?"正在读取状态…":"配置与文件检查 · 当前运行实例未核验");
+        hero.Children.Add(new TextBlock{Name="DataPreservationNotice",Text="初始化会保留你的对话和项目文件",FontSize=12,HorizontalAlignment=HorizontalAlignment.Left,TextWrapping=TextWrapping.NoWrap,Foreground=MutedBrush,Margin=new Thickness(0,8,0,0),ToolTip="初始化会备份并重建配置，保留现有对话记录和项目文件。"});
+        var current=Card("当前环境",preview?"设计预览 · 以下为示例，不代表真实检测":status==null?"正在读取状态…":"上次保存的设置，实际运行状态可在「连接与修复」检查。");
         var mode=Core.Value(status,"runtimeMode","");Pair(current,"已保存 CLI",status==null?"未检测":RuntimeMode(mode));Pair(current,"保存的 CLI 路径",Core.Value(status,"currentCliPath","").Length==0&&mode=="DesktopNative"?"由桌面应用自动选择":Core.Value(status,"currentCliPath","未检测"));Pair(current,"已保存模型",ModelLabels.Display(SavedValue("configModel"))+" · "+EffortLabels.Display(SavedValue("configEffort")));Pair(current,"无项目任务目录",SavedValue("configWorkspace"));Pair(current,"已保存代理",SavedValue("configProxy"));var draft=new StackPanel();AddDraftSummary(draft);current.Children.Add(new Expander{Header="查看待应用设置",Content=draft});
         var quick=Card("常用操作","");Row(quick,Button("检查浏览器连接  →",()=>{repairTab=1;Navigate("连接与修复");},false),Button("查看备份与回滚  →",()=>Navigate("备份与回滚"),false));
     }
@@ -144,20 +166,29 @@ public partial class MainWindow {
         subtitle.Text=wizard==0?"先选择配置，再确认执行":wizard==1?"检查变更范围后开始初始化":"查看当前步骤与执行结果";Stages();
         if(wizard==0){
             ConfigurationTabs();
-            RefreshRelayChoice();
-            var network=Card("网络与转发","");network.Children.Add(T("网络代理",15,TextBrush));network.Children.Add(proxyEnabled);network.Children.Add(ProxyPortRow());network.Children.Add(proxyPortNotice);network.Children.Add(T("代理 IP（留空为 127.0.0.1）",12,MutedBrush));network.Children.Add(proxyHost);Row(network,remoteRelay,UninstallRelayButton());network.Children.Add(T("沿用上次选择。勾选后，初始化将申请管理员权限、安装自启服务并修改系统 hosts。使用系统解析访问 chatgpt.com 的程序将经过上方代理。取消勾选只跳过安装，已安装的服务可单独卸载。",11,MutedBrush));network.Children.Add(T("此代理也供当前 Windows 用户下其他支持代理变量的程序使用。重新打开程序后采用。",11,MutedBrush));network.Children.Add(T("自动沿用已有端口，也可选择软件代填；修改过端口时请选择自定义代理端口。",11,MutedBrush));
-            if(configurationTab==NetworkStep)WizardActions(Button("返回概览",()=>Navigate("概览"),false),Button("下一步：功能选择",()=>{Port();GoToConfigurationStep(FeaturesStep);},true));
-            ((Border)network.Parent).Visibility=configurationTab==NetworkStep?Visibility.Visible:Visibility.Collapsed;
-            var features=Card("选择要启用的功能","按用途选择，确认后统一执行。");FeatureGroups(features);features.Children.Add(T("初始化后使用的 CLI",13,TextBrush));Row(features,cliNative,cliStandalone);features.Children.Add(cliDetectionHint);
+            if(configurationTab==NetworkStep){
+                RefreshRelayChoice();
+                var network=Card("网络与转发","选择当前使用的代理软件，或填写自己的端口。");
+                network.Children.Add(proxyEnabled);
+                network.Children.Add(ProxyPortRow());
+                network.Children.Add(proxyPortNotice);
+                network.Children.Add(T("代理 IP（留空为 127.0.0.1）",12,MutedBrush));
+                network.Children.Add(proxyHost);
+                network.Children.Add(new Border{Height=1,Background=MorandiTheme.Border,Margin=new Thickness(0,14,0,8)});
+                Row(network,remoteRelay,UninstallRelayButton());
+                network.Children.Add(T("开启转发需要管理员授权。服务会随 Windows 启动，退出本工具后继续运行。",12,MutedBrush));
+                network.Children.Add(new Expander{Header="哪些连接会使用这个代理？",Content=T("支持代理环境变量的应用会在重新打开后采用新地址。开启转发还会修改系统 hosts，让通过系统解析访问 chatgpt.com 的程序使用这个代理。已安装的服务可在这里卸载。",12,MutedBrush)});
+                WizardActions(Button("返回概览",()=>Navigate("概览"),false),Button("下一步：功能选择",()=>{Port();GoToConfigurationStep(FeaturesStep);},true));
+            }
             if(configurationTab==FeaturesStep){
+                var features=Card("选择要启用的功能","按用途选择，确认后统一执行。");FeatureGroups(features);features.Children.Add(T("初始化后使用的 CLI",13,TextBrush));Row(features,cliNative,cliStandalone);features.Children.Add(cliDetectionHint);
                 featuresContinue=Button(folderManagement.IsChecked==true?"下一步：工作区与目录":"下一步：模型设置",()=>GoToConfigurationStep(folderManagement.IsChecked==true?WorkspaceStep:ModelsStep),true);
                 WizardActions(Button("上一步",()=>GoToConfigurationStep(NetworkStep),false),featuresContinue);
             }
-            ((Border)features.Parent).Visibility=configurationTab==FeaturesStep?Visibility.Visible:Visibility.Collapsed;
-            var models=Card("模型设置","沿用当前全局设置，也可直接更换。");
-            ModelSelectionRow(models,ParentModelLabel,parentModel,parentEffort);
-            ModelSelectionRow(models,"子模型",childModel,childEffort);
             if(configurationTab==ModelsStep){
+                var models=Card("模型设置","沿用当前全局设置，也可直接更换。");
+                ModelSelectionRow(models,ParentModelLabel,parentModel,parentEffort);
+                ModelSelectionRow(models,"子模型",childModel,childEffort);
                 var footer=new Grid();
                 footer.ColumnDefinitions.Add(new ColumnDefinition());
                 footer.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
@@ -174,15 +205,14 @@ public partial class MainWindow {
                         try{if(folderManagement.IsChecked==true&&drive.SelectedItem==null){GoToConfigurationStep(WorkspaceStep);drive.Focus();return;}Port();Drive();RequireCliChoice();Options();wizard=1;Navigate("初始化");}catch(Exception ex){Error(ex);}
                     },true));
             }
-            ((Border)models.Parent).Visibility=configurationTab==ModelsStep?Visibility.Visible:Visibility.Collapsed;
             if(configurationTab==WorkspaceStep){
-                var workspace=Card("工作区与目录","已有项目文件保留在原位置。");
+                var workspace=Card("工作区与目录","选择存放新任务的工作盘。已有项目会保留在原位置。");
                 workspaceContinue=Button("下一步：模型设置",()=>GoToConfigurationStep(ModelsStep),true);
                 AddWorkspaceDrivePicker(workspace);
                 WizardActions(Button("上一步",()=>GoToConfigurationStep(FeaturesStep),false),workspaceContinue);
             }
         }else if(wizard==1){
-            var p=Card("配置确认","先检查差异，首次实际修改前备份。");AddChangeSummary(p);Pair(p,"工作目录",WorkspaceDirectoryLabel());Pair(p,"代理",ProxySummary());Pair(p,"远控转发",RelaySummary());Pair(p,ParentModelLabel,ModelSettingLabel(parentModel.SelectedItem,parentEffort.SelectedItem));Pair(p,"子代理",subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:ModelSettingLabel(childModel.SelectedItem,childEffort.SelectedItem)):"关闭");
+            var p=Card("配置确认","核对本次设置。开始修改前，工具会先备份。");AddChangeSummary(p);Pair(p,"工作目录",WorkspaceDirectoryLabel());Pair(p,"代理",ProxySummary());Pair(p,"远控转发",RelaySummary());Pair(p,ParentModelLabel,ModelSettingLabel(parentModel.SelectedItem,parentEffort.SelectedItem));Pair(p,"子代理",subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:ModelSettingLabel(childModel.SelectedItem,childEffort.SelectedItem)):"关闭");
             if(subagents.IsChecked==true)Pair(p,MaxConcurrentSubagentsLabel,lastMaxConcurrentSubagents.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Pair(p,"浏览器工具",BrowserToolsSelection());
             Pair(p,"保存的 CLI 选择",CliChoiceSummary());
@@ -199,7 +229,7 @@ public partial class MainWindow {
         if(completed&&!String.IsNullOrWhiteSpace(initializationSummary))p.Children.Add(new Expander{Header="完整执行摘要",Content=T(initializationSummary,12,MutedBrush)});
         if(completed){if(initializationProgress.Effects.Count>0){var effectsPanel=new StackPanel();foreach(var effect in initializationProgress.Effects){effectsPanel.Children.Add(T(effect.name,14,TextBrush));effectsPanel.Children.Add(T(effect.Detail,12,MutedBrush));}p.Children.Add(new Expander{Header="本次变更何时生效",Content=effectsPanel,IsExpanded=true});}else if(initializationProgress.EffectsKnown)p.Children.Add(T(initializationState=="complete"?"本次没有记录到配置或组件变更，无需为本次检查重启。已有连接是否正常仍以实际验收为准。":"本次没有记录到已保存的变更；未完成项目和生效状态请查看步骤详情。",12,MutedBrush));}
         log.Height=230;var details=new Expander{Header="执行详情",IsExpanded=!logViewport.Following,Content=log,Margin=new Thickness(0,9,0,7)};p.Children.Add(details);details.Expanded+=(s,e)=>{Dispatcher.BeginInvoke(new Action(()=>logViewport.Attach()));};
-        if(completed&&initializationState=="complete")nextActions.Children.Add(T(browserToolsPreview?"预览流程已完成。这次没有安装组件或写入 Codex 配置。":"配置已保存。下次使用原来的 Codex 图标打开应用；各连接的运行状态按实际结果验收。",12,Accent));
+        if(completed&&initializationState=="complete")nextActions.Children.Add(T(browserToolsPreview?"预览流程已完成。这次没有安装组件或写入 Codex 配置。":"配置已保存。下次从原来的 Codex 图标打开即可。",12,Accent));
         if(completed&&incompleteInitializationStages.Length>0&&lastInitializationOptions!=null)Row(nextActions,Button(RequiresFullInitializationRetry()?"重新执行初始化":"仅重试未完成项",async()=>await RetryIncompleteInitialization(),true));
         var reset=Button("重新设置",()=>{if(!busy){ResetCliChoice();configurationTab=0;wizard=0;Navigate("初始化");}},false);reset.IsEnabled=!busy;Row(p,LatestLogButton(),Button("查看全部日志",()=>Navigate("日志"),false),reset);if(completed)Row(p,Button("打开备份目录",()=>{var path=Core.Value(status,"backupPath","");if(Directory.Exists(path))Open(path);else Navigate("备份与回滚");},false),Button("返回概览",()=>Navigate("概览"),true));UpdateStageView();
     }
@@ -223,7 +253,7 @@ public partial class MainWindow {
         else{var p=Card("配置兼容检查","先备份，再定向清理已失效的配置项。");p.Children.Add(T("项目目录（可选）",12,MutedBrush));var input=new TextBox{Text=compatibilityProjectPath,Style=(Style)Resources["KitInput"]};input.TextChanged+=(s,e)=>compatibilityProjectPath=input.Text;p.Children.Add(input);Row(p,Button("检查配置",async()=>await Run("config-check","配置兼容检查",false),true),Button("清理已废弃配置",async()=>await Run("config-cleanup","定向清理配置",true),false));p.Children.Add(T(compatibilityAdvice.Length>0?compatibilityAdvice:"会话参数警告需结合桌面版与 CLI 版本核对。",12,MutedBrush));}
     }
     void CliPage(){
-        subtitle.Text="查看保存的 CLI 选择并维护组件；此页不代表当前运行实例。";var mode=Core.Value(status,"runtimeMode","");var grid=new Grid{Margin=new Thickness(0,0,0,11)};grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
+        subtitle.Text="查看已选的 CLI，检查或修复启动工具。";var mode=Core.Value(status,"runtimeMode","");var grid=new Grid{Margin=new Thickness(0,0,0,11)};grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
         var native=new StackPanel{Margin=new Thickness(15)};native.Children.Add(T("桌面版原生 CLI",16,TextBrush));native.Children.Add(T(mode=="DesktopNative"?"✓ 已保存选择":"随桌面版一起更新",12,MorandiTheme.Accent));native.Children.Add(T("桌面版本："+Core.Value(status,"desktopVersion","未检测"),12,MutedBrush));
         var standalone=new StackPanel{Margin=new Thickness(15)};standalone.Children.Add(T("官方独立 CLI",16,TextBrush));standalone.Children.Add(T(mode=="OfficialStandalone"?"✓ 已保存选择":"独立准备与更新",12,MorandiTheme.Accent));standalone.Children.Add(T(Core.Value(status,"currentCliPath","尚未检测路径"),11,MutedBrush));
         var left=Surface(native);left.Margin=new Thickness(0,0,8,0);grid.Children.Add(left);var right=Surface(standalone);Grid.SetColumn(right,1);grid.Children.Add(right);content.Children.Add(grid);
@@ -268,7 +298,9 @@ public partial class MainWindow {
         dialog.Content=Surface(panel);return dialog;
     }
     DockPanel IconHeading(string text,int size,Brush color,bool strong){
-        var row=new DockPanel{Margin=new Thickness(0,0,0,8)};var icon=new System.Windows.Shapes.Path{Data=UiIcons.For(text,true),Stroke=Accent,StrokeThickness=1.6,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,Width=size,Height=size,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};row.Children.Add(icon);var label=T(text,size,color);label.Margin=new Thickness(0);if(strong)label.FontWeight=FontWeights.SemiBold;row.Children.Add(label);return row;
+        var row=new DockPanel{Margin=new Thickness(0,0,0,9)};var icon=new System.Windows.Shapes.Path{Data=UiIcons.For(text,true),Stroke=Accent,StrokeThickness=1.6,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round,Width=size,Height=size,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center};icon.Margin=new Thickness(0);
+        var mark=new Border{Width=size+12,Height=size+12,CornerRadius=new CornerRadius(8),Background=MorandiTheme.Selection,Child=icon,Margin=new Thickness(0,0,9,0)};
+        row.Children.Add(mark);var label=T(text,size,color);label.VerticalAlignment=VerticalAlignment.Center;label.Margin=new Thickness(0);if(strong)label.FontWeight=FontWeights.SemiBold;row.Children.Add(label);return row;
     }
     static Border Surface(UIElement child){return new Border{Child=child,Background=MorandiTheme.Panel,BorderBrush=MorandiTheme.Border,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(12)};}
 }

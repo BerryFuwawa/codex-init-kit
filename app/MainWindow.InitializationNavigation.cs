@@ -20,8 +20,15 @@ public partial class MainWindow {
     double workspaceTabWidth;
 
     void GoToConfigurationStep(int step){
+        int previous=configurationTab;
+        bool slide=page=="初始化"&&wizard==0&&previous!=step;
         configurationTab=step;
         Navigate("初始化");
+        if(slide){
+            int[] positions={0,1,3,2};
+            Motion.Travel(content,positions[step]>positions[previous]?1:-1,preview);
+        }
+        pageScroll.ScrollToTop();
     }
 
     Button ConfigurationTab(string caption,int step){

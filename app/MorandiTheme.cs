@@ -12,9 +12,9 @@ using System.Windows.Media.Effects;
 
 namespace CodexKit {
 internal static class MorandiTheme {
-    internal static readonly Brush Canvas=Solid("#192330"),Text=Solid("#ECEEF0"),Muted=Solid("#AEB8C4"),Accent=Solid("#AFBED0"),Dark=Text,OnPrimary=Solid("#172535");
-    internal static readonly Brush Panel=Solid("#253343"),Primary=Solid("#9DAFC4"),Rail=Solid("#1E2B3B"),Border=Solid("#3B4B5D"),Input=Solid("#1C2937"),Locked=Solid("#2B3A4C"),Selection=Solid("#3B5066"),Disabled=Solid("#344051"),Danger=Solid("#93675F"),Warning=Solid("#C5AE83");
-    internal static readonly Brush Group=Solid("#2A3A4C");
+    internal static readonly Brush Canvas=Solid("#151F2B"),Text=Solid("#F1F4F6"),Muted=Solid("#B5C3CF"),Accent=Solid("#B1DCD6"),Dark=Text,OnPrimary=Solid("#142E30");
+    internal static readonly Brush Panel=Solid("#223140"),Primary=Solid("#A4D1CC"),Rail=Solid("#1A2735"),Border=Solid("#384B5B"),Input=Solid("#192733"),Locked=Solid("#2A3D4D"),Selection=Solid("#304B57"),Disabled=Solid("#344051"),Danger=Solid("#93675F"),Warning=Solid("#C5AE83");
+    internal static readonly Brush Group=Solid("#283949");
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
     internal static void StyleWindow(Window window){
         window.UseLayoutRounding=true;window.SnapsToDevicePixels=true;window.FontFamily=new FontFamily("Microsoft YaHei UI");System.Windows.Media.TextOptions.SetTextFormattingMode(window,TextFormattingMode.Display);
@@ -29,9 +29,9 @@ internal static class MorandiTheme {
         switch(hex.ToUpperInvariant()){
             case "#10141E":return Canvas;
             case "#101620":return Input;
-            case "#151C28":return Solid("#2A3A4C");
+            case "#151C28":return Group;
             case "#1B2230":return Panel;
-            case "#293348":return Solid("#2B3A4C");
+            case "#293348":return Locked;
             case "#151B27":return Rail;
             case "#202938":return Locked;
             case "#EDF2FC":case "#14231C":return Text;
@@ -72,6 +72,13 @@ public static class Motion {
         if(translate==null){translate=new TranslateTransform();element.RenderTransform=translate;}
         translate.BeginAnimation(TranslateTransform.YProperty,Curve(7,0,duration),HandoffBehavior.SnapshotAndReplace);
         element.BeginAnimation(UIElement.OpacityProperty,Curve(.35,1,duration),HandoffBehavior.SnapshotAndReplace);
+    }
+    internal static void Travel(FrameworkElement element,int direction,bool preview){
+        if(!Enabled(preview))return;
+        var translate=element.RenderTransform as TranslateTransform;
+        if(translate==null)return;
+        translate.BeginAnimation(TranslateTransform.YProperty,null);
+        translate.BeginAnimation(TranslateTransform.XProperty,Curve(direction*14,0,185),HandoffBehavior.SnapshotAndReplace);
     }
     static readonly DependencyPropertyDescriptor PressedProperty=DependencyPropertyDescriptor.FromProperty(ButtonBase.IsPressedProperty,typeof(ButtonBase));
     internal static void Button(ButtonBase button,bool preview){

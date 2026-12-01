@@ -4,7 +4,7 @@ Codex Init Kit 是一个 Windows 中文桌面工具，用向导配置 OpenAI Cod
 
 **[下载 CodexInitKit.exe](https://github.com/BerryFuwawa/codex-init-kit/releases/latest/download/CodexInitKit.exe)** · [Windows 使用手册](docs/Desktop.md) · [版本与更新记录](https://github.com/BerryFuwawa/codex-init-kit/releases)
 
-Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.3.18 更新说明](docs/Release-2.3.18.md)
+Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.0 更新说明](docs/Release-2.4.0.md)
 
 ![Codex Init Kit 中文界面与功能总览](assets/readme-banner.png)
 
@@ -33,11 +33,11 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.3.18 更新�
 
 ## 配置模型和子代理
 
-- 在「初始化 → 模型设置」选择默认模型与思考强度。父模型和子模型都优先显示桌面版列出的型号。工具补充的型号标为「内置」，例如 GPT 6.2 Astra（内置）。同名型号沿用桌面版的思考强度，实际可用性取决于账号和客户端。[查看下拉框示例](assets/screenshots/v2.3.12/model-dropdown.png)
+- 在「初始化 → 模型设置」选择默认模型与思考强度。父模型和子模型都优先显示桌面版列出的型号。工具补充的型号标为「内置」，例如 GPT 6.2 Astra（内置）。同名型号沿用桌面版的思考强度，实际可用性取决于账号和客户端。[查看下拉框示例](assets/screenshots/v2.4.0/dropdown.png)
 - 「子代理多线程」首次使用时默认关闭。在「功能选择」开启后，默认由 Codex 自动分工、选择模型和思考强度，也可手动指定。「最大并发数」默认为 **6**，可修改并保存。
 - 点击「恢复默认模型设置」，可恢复父模型 GPT 6.2 Sol／中、子代理自动指派和并发上限 6。若本机列表缺少默认模型，会选择首个可用型号。确认并执行初始化后保存。[模型与档位说明](docs/Settings.md#模型)
 
-![旧版模型列表示例：父模型来自桌面版，子模型由工具补充并标为「内置」](assets/screenshots/v2.3.12/model-settings.png)
+![模型设置与子代理自动指派](assets/screenshots/v2.4.0/models.png)
 
 ## 按需添加浏览器工具
 
@@ -46,7 +46,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.3.18 更新�
 
 两项都可以在「初始化 → 功能选择」中单独勾选。已安装的工具会自动识别，支持单独卸载。[浏览器工具说明](docs/Settings.md#浏览器工具)
 
-![工作习惯、开发习惯和可选浏览器工具](assets/screenshots/v2.3.11/feature-selection.png)
+![初始化中的工作习惯、开发习惯与修复选项](assets/screenshots/v2.4.0/features.png)
 
 ## 备份与回滚
 
@@ -54,28 +54,28 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.3.18 更新�
 
 ## 界面预览
 
-![保存代理和检查模型线路](assets/screenshots/v2.3.7/connection-check.png)
+![保存代理和检查模型线路](assets/screenshots/v2.4.0/connection.png)
 
 <details>
 <summary>查看其他界面</summary>
 
-![初始化功能选择](assets/screenshots/v2.3.13/feature-selection.png)
+![概览与常用操作](assets/screenshots/v2.4.0/overview.png)
 
-![选择工作盘](assets/screenshots/v2.3.13/workspace.png)
+![选择工作盘](assets/screenshots/v2.4.0/workspace.png)
 
-![初始化步骤和结果](assets/screenshots/v2.3.7/initialization-progress.png)
+![初始化步骤和结果](assets/screenshots/v2.4.0/progress.png)
 
 ![检查进度提示](assets/screenshots/v2.3.7/progress.gif)
 
-![浏览器组件检查与网页读取验收](assets/screenshots/v2.3.7/browser-connection.png)
+![浏览器组件检查与网页读取验收](assets/screenshots/v2.4.0/browser.png)
 
 ![设置 Playwright 浏览器时可选 Edge、Chrome 或 Firefox](assets/screenshots/v2.3.10/playwright-browser-choice.png)
 
-![检查 CLI 和维护组件](assets/screenshots/v2.3.13/cli-management.png)
+![检查 CLI 和维护组件](assets/screenshots/v2.4.0/cli.png)
 
-![更新与 GitHub 镜像设置](assets/screenshots/v2.3.7/updates.png)
+![更新与 GitHub 镜像设置](assets/screenshots/v2.4.0/updates.png)
 
-![中文日志与原始输出](assets/screenshots/v2.3.7/logs.png)
+![中文日志与原始输出](assets/screenshots/v2.4.0/logs.png)
 
 </details>
 

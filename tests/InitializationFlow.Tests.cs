@@ -210,7 +210,7 @@ public static class InitializationFlowTests {
         var browserFixture=Path.Combine(Path.GetTempPath(),"InitKit-browser-options-"+Guid.NewGuid().ToString("N"));
         try {
             Set(window,"configurationTab",1);Navigate(window,"初始化");window.UpdateLayout();
-            var content=(StackPanel)Field(window,"content");var features=(StackPanel)((Border)content.Children[1]).Child;
+            var content=(StackPanel)Field(window,"content");var features=(StackPanel)((Border)content.Children[0]).Child;
             var labels=Descendants<TextBlock>(features).Select(t=>t.Text).ToArray();
             Assert(!labels.Contains("记忆"),"Memory still occupies a separate card");
             foreach(var title in new[]{"工作习惯","开发习惯","修复与连接","组件更新"})Assert(labels.Contains(title),"Initialization feature category missing: "+title);
@@ -230,7 +230,7 @@ public static class InitializationFlowTests {
             var tools=new NativeBrowserTools(NativeDesktopTests.BrowserToolsFiles(browserFixture),new CodexKit.Native.NativeServices(),null);
             window.InspectBrowserTools=()=>tools;
             Navigate(window,"初始化");window.UpdateLayout();
-            features=(StackPanel)((Border)content.Children[1]).Child;
+            features=(StackPanel)((Border)content.Children[0]).Child;
             Assert(Descendants<TextBlock>(features).Count(text=>text.Text=="已安装")==2,"Installed states not shown");
             Assert(Descendants<Button>(features).Count(button=>Equals(button.Content,"卸载")&&button.IsEnabled)==2,"Missing installed tool removal controls");
             Assert(!Descendants<CheckBox>(features).Any(check=>Equals(check.Content,"Playwright CLI")||Equals(check.Content,"Chrome DevTools MCP")),"Installed options kept their checkboxes");
@@ -238,7 +238,7 @@ public static class InitializationFlowTests {
             Assert(!(bool)options["playwrightCli"]&&!(bool)options["chromeDevToolsMcp"],"Already installed tools remained selected");
             tools.UninstallPlaywright();
             Navigate(window,"初始化");window.UpdateLayout();
-            features=(StackPanel)((Border)content.Children[1]).Child;
+            features=(StackPanel)((Border)content.Children[0]).Child;
             Assert(Descendants<CheckBox>(features).Any(check=>Equals(check.Content,"Playwright CLI")&&check.IsChecked==false)
                 &&Descendants<Button>(features).Count(button=>Equals(button.Content,"卸载"))==1,"Removed tool checkbox was not restored");
         }finally{window.Close();if(Directory.Exists(browserFixture))Directory.Delete(browserFixture,true);}

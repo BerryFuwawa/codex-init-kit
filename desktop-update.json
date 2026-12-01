@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.3.18",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.3.18/CodexInitKit.exe",
-  "sha256": "45dacc384a87c443e0891480fdb62c581aa450e060215def19883f1e72f8f1d4",
-  "notes": "概览为尚未使用官方独立 CLI 的用户提供引导，点击后自动定位，并用箭头闪烁提示 5 秒。"
+  "version": "2.4.0",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.0/CodexInitKit.exe",
+  "sha256": "263bfedb685aca80ebb1e7a1e05b3954bd67ba3611cdd60523dcd14d59ed34c1",
+  "notes": "新版深色界面让输入和选择更清楚，初始化翻页更快。"
 }
