@@ -6,7 +6,7 @@ public partial class MainWindow {
     readonly Dictionary<string,OperationRecord> operationRecords=new Dictionary<string,OperationRecord>();
     readonly StackPanel wizardActions=new StackPanel();
     LogViewport githubViewport;
-    static readonly string[] BusyActionPrefixes=new[]{"开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查 CUA","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","仅重试","重新执行初始化","启动 Codex"};
+    static readonly string[] BusyActionPrefixes=new[]{"开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查电脑操作组件","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","仅重试","重新执行初始化","启动 Codex"};
     void UpdateBusyControls(){
         bool locked=busy&&activeOperation=="initialize";
         foreach(var control in new Control[]{drive,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,desktopUpdate,guard,cliNative,cliStandalone,parentModel,parentEffort,githubMirrors})control.IsEnabled=!locked;
@@ -54,7 +54,7 @@ public partial class MainWindow {
         if(folderManagement.IsChecked==true)diff("无项目任务目录",SavedValue("configWorkspace"),Convert.ToString(drive.SelectedItem)+@":\Codex\Conversations",value=>value);
         parent.Children.Add(T(changed.Count==0?"模型、强度与代理等本页对比项未发现变化；其他所选功能执行时检查。":"待应用设置（尚未写入）\n"+String.Join("\n",changed),12,MutedBrush));
     }
-    void AddChangeSummary(StackPanel panel){AddDraftSummary(panel);panel.Children.Add(T("配置和组件会先检查：相同内容跳过；首次实际变更前备份。完整初始化开始时若 Codex 正在运行，会询问关闭；这会中断该桌面实例中的其他对话。",12,MutedBrush));}
+    void AddChangeSummary(StackPanel panel){AddDraftSummary(panel);panel.Children.Add(T("工具会跳过相同的设置，修改前先备份。如果需要关闭 Codex，会先询问你。关闭会中断正在进行的对话。",12,MutedBrush));}
     void LimitDialog(Window dialog){var area=AvailableDialogArea();dialog.Width=Math.Min(dialog.Width,Math.Max(280,area.Width-24));dialog.MaxHeight=Math.Max(200,area.Height-24);dialog.UseLayoutRounding=true;dialog.SnapsToDevicePixels=true;}
     internal Func<Rect> DialogArea;
     Rect AvailableDialogArea(){

@@ -21,7 +21,7 @@ internal sealed class ActivityIndicator : FrameworkElement {
         if(size<1)return;
         dc.PushTransform(new ScaleTransform(size/24,size/24));
         var center=new Point(12,12);
-        var color=state=="incomplete"||state=="failed"?MorandiTheme.Warning:state=="complete"?MorandiTheme.Accent:MorandiTheme.Muted;
+        var color=state=="incomplete"||state=="failed"?MorandiTheme.Warning:state=="complete"?MorandiTheme.Success:MorandiTheme.Muted;
         var pen=new Pen(color,2){StartLineCap=PenLineCap.Round,EndLineCap=PenLineCap.Round,LineJoin=PenLineJoin.Round};
         switch(state){
             case "running":

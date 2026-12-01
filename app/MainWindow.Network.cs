@@ -46,7 +46,7 @@ public partial class MainWindow {
     void ConnectionOverview(){
         subtitle.Text=preview?"设计预览 · 检查已保存配置与连接状态。":"检查已保存配置与连接状态。";
         var proxy=Card("代理配置","选择代理预设或输入自定义 IP 和端口。该地址同时供 Codex 和远控转发使用。");proxy.Children.Add(proxyEnabled);proxy.Children.Add(ProxyPortRow());proxy.Children.Add(proxyPortNotice);proxy.Children.Add(T("代理 IP（留空为 127.0.0.1）",12,MutedBrush));proxy.Children.Add(proxyHost);Row(proxy,Button("保存代理配置",async()=>await Run("proxy","保存代理配置",true),true));
-        proxy.Children.Add(T("同时保存到 Codex 的 .env 和 Windows 当前用户代理。保存工作并重新打开 Codex 后采用；现有进程与连接保持原环境。",12,MutedBrush));
+        proxy.Children.Add(T("代理会保存到 Codex 和当前 Windows 用户。请保存工作并重新打开 Codex，让新连接使用这个地址。",12,MutedBrush));
         var remote=Card("远控转发","开启时直接使用上方当前选中的代理 IP 和端口。");
         RefreshRelayChoice();
         Pair(remote,"转发状态",relayStatus.Text);

@@ -148,8 +148,8 @@ public partial class MainWindow : Window {
             RenderView(directory,"初始化-"+new[]{"网络与转发","功能选择","模型设置","工作区与目录"}[step],1000,740);
         }
         wizard=1;Navigate("初始化");RenderView(directory,"初始化-确认",1000,740);
-        initializationProgress.Reset(Options(),true);foreach(var stage in initializationProgress.Stages.Take(3))stage.State="complete";initializationProgress.Stages[3].State="running";initializationProgress.Stages[3].Detail="正在准备官方独立 CLI";busy=true;wizard=2;Navigate("初始化");RenderView(directory,"初始化-执行",1000,740);
-        busy=false;initializationState="partial";foreach(var stage in initializationProgress.Stages){stage.State="complete";}initializationProgress.Stages[1].State="incomplete";initializationSummary="桌面版更新未完成，可稍后在微软商店或 Codex 内手动更新。其余所选项目已完成。";Navigate("初始化");RenderView(directory,"初始化-结果",1000,740);
+        initializationProgress.Reset(Options(),true);foreach(var stage in initializationProgress.Stages.Take(3))stage.State="complete";initializationProgress.Stages[3].State="running";initializationProgress.Stages[3].Detail=initializationProgress.Stages[3].Title;busy=true;activeOperation="initialize";wizard=2;Navigate("初始化");RenderView(directory,"初始化-执行",1000,740);
+        busy=false;activeOperation="";initializationState="partial";foreach(var stage in initializationProgress.Stages){stage.State="complete";}initializationProgress.Stages[1].State="incomplete";initializationSummary="桌面版更新未完成，可稍后在微软商店或 Codex 内手动更新。其余所选项目已完成。";Navigate("初始化");RenderView(directory,"初始化-结果",1000,740);
         wizard=0;configurationTab=0;Navigate("初始化");RenderView(directory,"最小窗口",800,540);RenderView(directory,"双倍缩放",1000,740,192);
         var modal=CreateActionDialog("确认修改", "工具将先备份当前配置，再执行本次选择的操作。对话与项目文件保留。请核对目标后继续。",true);var modalView=(FrameworkElement)modal.Content;modalView.Measure(new Size(520,Double.PositiveInfinity));modalView.Arrange(new Rect(new Point(),modalView.DesiredSize));modalView.UpdateLayout();var modalBitmap=new RenderTargetBitmap(520,(int)Math.Ceiling(modalView.ActualHeight),96,96,PixelFormats.Pbgra32);modalBitmap.Render(modalView);var modalEncoder=new PngBitmapEncoder();modalEncoder.Frames.Add(BitmapFrame.Create(modalBitmap));using(var file=File.Create(Path.Combine(directory,"操作确认弹窗.png")))modalEncoder.Save(file);
         repairTab=0;Navigate("连接与修复");foreach(var scale in new[]{100,125,150,175,200,250,300})RenderView(directory,"连接检查-"+scale+"%",1000,740,96.0*scale/100);
@@ -192,7 +192,7 @@ public partial class MainWindow : Window {
         port.TextChanged+=(s,e)=>{if(!port.IsReadOnly){customProxyPort=port.Text;proxyPortNotice.Visibility=Visibility.Collapsed;}};
         proxyPortPreset.SelectedIndex=0;
         proxyHost.Text="";proxyHost.Width=280;proxyHost.HorizontalAlignment=HorizontalAlignment.Left;proxyHost.ToolTip="留空使用 127.0.0.1。软路由在局域网其他设备时，请填写可访问的路由器 IP 地址；请先启动提供该地址的代理软件。";
-        var checks=new[]{remoteRelay,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,guard,cuaRepair,browserRepair,officialCliUpdate,desktopUpdate,subagents};var labels=new[]{"开启远控转发","保存当前用户代理","文件夹管理功能","防止过度防御","按需笔记与文档管理","优先使用命令行","启用 Codex 记忆","开发时参考开源案例","CLI 启动保护与修复","CUA 检查与修复","浏览器组件检查与修复","更新官方CLI","更新桌面版（含原生CLI）","子代理多线程"};for(int i=0;i<checks.Length;i++){checks[i].Style=(Style)Resources["KitCheck"];checks[i].Content=labels[i];checks[i].IsChecked=checks[i]!=subagents;}
+        var checks=new[]{remoteRelay,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,guard,cuaRepair,browserRepair,officialCliUpdate,desktopUpdate,subagents};var labels=new[]{"开启远控转发","保存当前用户代理","文件夹管理功能","防止过度防御","按需笔记与文档管理","优先使用命令行","启用 Codex 记忆","开发时参考开源案例","CLI 启动保护与修复","电脑操作检查与修复","浏览器组件检查与修复","更新官方CLI","更新桌面版（含原生CLI）","子代理多线程"};for(int i=0;i<checks.Length;i++){checks[i].Style=(Style)Resources["KitCheck"];checks[i].Content=labels[i];checks[i].IsChecked=checks[i]!=subagents;}
         remoteRelay.Tag=UiIcons.For("远控转发");
         remoteRelay.Margin=new Thickness(0,6,12,6);
         if(preview)readRelayStatus=()=>new RelayStatus();
@@ -211,7 +211,7 @@ public partial class MainWindow : Window {
         folderManagement.Unchecked+=(s,e)=>FolderManagementChanged();
         UpdateWorkspaceDriveHint();
         githubMirrors.Content="自动使用 GitHub 镜像";githubMirrors.Style=(Style)Resources["KitCheck"];
-        githubCustomMirror.Style=(Style)Resources["KitInput"];githubCustomMirror.ToolTip="可选 HTTPS 镜像前缀，例如 https://example.com/proxy/";
+        githubCustomMirror.Style=(Style)Resources["KitInput"];githubCustomMirror.ToolTip="可填写镜像的 HTTPS 地址，例如 https://example.com/proxy/";
         var network=new GitHubNetworkOptions();if(!preview)try{network=GitHubNetworkOptions.Load(Core.NetworkSettingsPath);}catch(Exception ex){networkSettingsError="下载设置未能读取，请重新保存："+ex.Message;}
         githubMirrors.IsChecked=network.githubMirrorEnabled;githubCustomMirror.Text=network.customGithubMirror;githubCustomMirror.IsEnabled=network.githubMirrorEnabled;
         githubMirrors.Checked+=(a,b)=>githubCustomMirror.IsEnabled=true;githubMirrors.Unchecked+=(a,b)=>githubCustomMirror.IsEnabled=false;
@@ -349,7 +349,7 @@ public partial class MainWindow : Window {
     }
     void UpdateCliDetectionHint() {
         if(cliChoiceManual)cliDetectionHint.Text="已手动选择 CLI，本次初始化将按所选模式执行。";
-        else if(detectedCliMode=="DesktopNative"||detectedCliMode=="OfficialStandalone")cliDetectionHint.Text="已读取保存的 CLI 选择；开始前复核并沿用，也可手动选择。当前实例未核验。";
+        else if(detectedCliMode=="DesktopNative"||detectedCliMode=="OfficialStandalone")cliDetectionHint.Text="已选中上次保存的 CLI。需要更换时，请在这里选择并完成初始化。";
         else cliDetectionHint.Text=cliDetectionComplete?"未能识别保存的 CLI 选择，请手动选择，或到维护恢复检查。":"正在检测保存的 CLI 选择；也可手动选择。";
     }
     void ResetCliChoice() {
@@ -441,7 +441,7 @@ public partial class MainWindow : Window {
     }
     void RefreshEfforts(ComboBox combo,string model,string fallback){if(combo==childEffort&&AutoAssign){combo.ItemsSource=new[]{AutoEffortLabel};combo.SelectedIndex=0;return;}CatalogModel entry;var values=modelCatalog.Models.TryGetValue((model??"").Trim(),out entry)?entry.Efforts:new string[0];var current=Convert.ToString(combo.SelectedItem);combo.ItemsSource=values;combo.SelectedItem=values.Contains(current)?current:values.Contains(fallback)?fallback:entry!=null&&values.Contains(entry.DefaultEffort)?entry.DefaultEffort:values.FirstOrDefault();}
     string Effort(ComboBox combo,string fallback){return Convert.ToString(combo.SelectedItem);}
-    void CheckModels(){try{if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);RefreshModelChoices();RefreshEfforts(parentEffort,parentModel.Text,"high");RefreshEfforts(childEffort,childModel.Text,"high");var p=Model(parentModel,Core.DefaultParentModel);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);modelCheck.Text=modelCatalog.Source+"\n"+modelCatalog.Check(p,Effort(parentEffort,Core.DefaultParentEffort))+"\n"+(subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:modelCatalog.Check(c,Effort(childEffort,Core.DefaultChildEffort))):"子代理未开启：跳过子模型检查。")+"\n预设列表不代表当前账号一定有调用权限。";}catch(Exception ex){modelCheck.Text=ex.Message;}}
+    void CheckModels(){try{if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);RefreshModelChoices();RefreshEfforts(parentEffort,parentModel.Text,"high");RefreshEfforts(childEffort,childModel.Text,"high");var p=Model(parentModel,Core.DefaultParentModel);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);modelCheck.Text=modelCatalog.Source+"\n"+modelCatalog.Check(p,Effort(parentEffort,Core.DefaultParentEffort))+"\n"+(subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:modelCatalog.Check(c,Effort(childEffort,Core.DefaultChildEffort))):"子代理未开启：跳过子模型检查。")+"\n能用哪些模型取决于你的账号。";}catch(Exception ex){modelCheck.Text=ex.Message;}}
     static string RenderedChoice(ComboBox combo,string raw){
         combo.ItemTemplate.Seal();
         var text=(TextBlock)combo.ItemTemplate.LoadContent();
@@ -507,7 +507,7 @@ public partial class MainWindow : Window {
         return remoteRelay.IsChecked==true ? "通过 "+ProxySummary()+" 转发，安装 Windows 服务并设置 chatgpt.com 的系统 hosts 映射" : "跳过安装";
     }
     static string ModelSettingLabel(object model,object effort){return ModelLabels.Display(Convert.ToString(model))+" / "+EffortLabels.Display(Convert.ToString(effort));}
-    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"创建并绑定标准目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入 HERO 中文完整规则及实现、交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\nCUA 检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n更新桌面版（含原生CLI）："+(desktopUpdate.IsChecked==true?"先通过 Microsoft Store 精确更新":"跳过")+"\n执行顺序：前置检查 → 桌面更新 → 配置、目录及 CUA → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
+    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"在工作盘创建目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入 HERO 中文完整规则及实现、交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\n电脑操作检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n更新桌面版（含原生CLI）："+(desktopUpdate.IsChecked==true?"先通过 Microsoft Store 精确更新":"跳过")+"\n执行顺序：前置检查 → 桌面更新 → 配置、目录及电脑操作 → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
     void ActionCard(string title,string description,string label,string op,bool danger) {
         var p=Card(title,description); p.Children.Add(Button(label,async()=>await Run(op,title,true),!danger));
     }
@@ -642,13 +642,13 @@ public partial class MainWindow : Window {
         if(!Directory.Exists(path)){banner.Text="所选备份文件夹已移动或删除，请刷新备份列表。";return;}
         open(path);
     }
-    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复 CUA，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
+    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复电脑操作组件，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
     void BrowserConnection(){
         subtitle.Text="检查并按需恢复官方浏览器电脑操作组件。";
-        var environment=Card("浏览器组件", "文件完整性与真实浏览器连接分别验收。");Pair(environment,"桌面版",Core.Value(status,"desktopVersion","未检测"));Pair(environment,"组件完整性",Core.Value(browserReport,"integrity","尚未检查"));Pair(environment,"运行时目录",Core.Value(browserReport,"runtime","尚未检查"));
+        var environment=Card("浏览器组件", "先检查组件，再用下方的测试指令打开网页。");Pair(environment,"桌面版",Core.Value(status,"desktopVersion","未检测"));Pair(environment,"组件完整性",Core.Value(browserReport,"integrity","尚未检查"));Pair(environment,"组件位置",Core.Value(browserReport,"runtime","尚未检查"));
         Row(environment,Button("检查组件",async()=>await Run("browser-check","检查浏览器组件",false),true),Button("修复组件",async()=>await Run("browser-repair","修复浏览器组件",true),false));
-        environment.Children.Add(T("修复会备份组件目录并恢复当前官方版本的原始文件。已识别的旧代理补丁会恢复；未知入口修改会保留并提示。",12,MutedBrush));
-        var connection=Card("真实连接验收","使用原来的 Codex 图标打开应用后，在对话中验证浏览器控制。");Row(connection,Button("复制连接测试指令",async()=>await CopyText("请使用浏览器控制工具，新建独立测试标签页访问 https://example.com，读取页面标题和 DOM；成功后关闭本次新建的测试标签。保留我的其他 Chrome 标签页。请分别报告连接、页面读取和关闭结果。","已复制浏览器测试指令"),false));connection.Children.Add(T("浏览器使用自身网络配置；CLI 的 .env 不能证明浏览器已采用代理。",12,MutedBrush));
+        environment.Children.Add(T("修复前会备份组件，再恢复官方文件。如果发现无法识别的修改，会保留文件并提醒你。",12,MutedBrush));
+        var connection=Card("测试浏览器连接","使用原来的 Codex 图标打开应用后，在对话中验证浏览器控制。");Row(connection,Button("复制连接测试指令",async()=>await CopyText("请使用浏览器控制工具，新建独立测试标签页访问 https://example.com，读取页面标题和 DOM；成功后关闭本次新建的测试标签。保留我的其他 Chrome 标签页。请分别报告连接、页面读取和关闭结果。","已复制浏览器测试指令"),false));connection.Children.Add(T("浏览器使用自己的网络设置。如果打不开网页，请检查浏览器的代理。",12,MutedBrush));
     }
     void ModelSelectionRow(StackPanel panel,string label,ComboBox model,ComboBox effort){
         var titleRow=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,12,0,8)};
@@ -708,22 +708,22 @@ public partial class MainWindow : Window {
     Button updatePageDownload;
     void RefreshUpdatePage(){
         if(page!="更新与下载"||updatePageDescription==null)return;
-        updatePageDescription.Text=update==null?"尚未获得更新清单，可手动重试。":"GitHub 最新版本  v"+Core.Value(update,"version","未知");
+        updatePageDescription.Text=update==null?"尚未查到最新版本，可点击「检查更新」。":"GitHub 最新版本  v"+Core.Value(update,"version","未知");
         var newer=update!=null&&new Version(Core.Value(update,"version","0.0.0"))>new Version(Core.Version);updatePageNotes.Text=newer?Core.Value(update,"notes","有新版本可用。"):"";updatePageNotes.Visibility=updatePageDownload.Visibility=newer?Visibility.Visible:Visibility.Collapsed;
     }
     void Updates() {
         subtitle.Text="检查新版本，选择适合当前网络的下载方式。";
-        var p=Card("当前本地版本  v"+OperationRecord.BuildVersion,update==null?"尚未获得更新清单。应用启动时会自动检查，可手动重试。":"GitHub 最新版本  v"+Core.Value(update,"version","未知"));
+        var p=Card("当前本地版本  v"+OperationRecord.BuildVersion,update==null?"打开工具时会检查新版本，也可手动检查。":"GitHub 最新版本  v"+Core.Value(update,"version","未知"));
         Row(p,Button("检查更新",async()=>await CheckUpdates(false),true),Button("打开版本发布页 ↗",()=>Open("https://github.com/"+Core.Repository+"/releases"),false));
         updatePageDescription=p.Children.OfType<TextBlock>().First();updatePageNotes=T("",14,Accent);updatePageDownload=Button("下载并更新",async()=>await InstallUpdate(),true);p.Children.Add(updatePageNotes);p.Children.Add(updatePageDownload);RefreshUpdatePage();
-        var networkCard=Card("GitHub 下载加速","自定义镜像留空时跳过。内置镜像并行测速，优先使用最快的有效站点。请求沿用当前 HTTP 代理设置。");
-        networkCard.Children.Add(githubMirrors);networkCard.Children.Add(T("自定义镜像前缀（可选，HTTPS）",12,MutedBrush));networkCard.Children.Add(githubCustomMirror);
+        var networkCard=Card("GitHub 下载加速","官方下载较慢时，工具会尝试更快的镜像。下载使用你已设置的代理。");
+        networkCard.Children.Add(githubMirrors);networkCard.Children.Add(T("自定义镜像地址（可选，需以 https:// 开头）",12,MutedBrush));networkCard.Children.Add(githubCustomMirror);
         networkCard.Children.Add(T("顺序：官方 → 自定义 → 内置 10 个镜像",12,MutedBrush));
         networkCard.Children.Add(T("内置站点："+GitHubTransfer.BuiltInMirrorNames,12,MutedBrush));
         Row(networkCard,Button("保存下载设置",()=>{try{if(preview){banner.Text="设计预览不会保存下载设置。";return;}NetworkOptions().Save(Core.NetworkSettingsPath);networkSettingsError="";banner.Text="GitHub 下载设置已保存";}catch(Exception ex){Error(ex);}},true));
         if(networkSettingsError.Length>0)networkCard.Children.Add(T(networkSettingsError,12,MutedBrush));
         githubViewport.SetText(githubLogText);var downloadDetails=new StackPanel();downloadDetails.Children.Add(githubLogView);Row(downloadDetails,Button("回到最新下载记录",()=>githubViewport.Latest(),false));networkCard.Children.Add(new Expander{Header="下载与测速记录",Content=downloadDetails,IsExpanded=githubLogText.Length>0});
-        Card("更新如何进行","每次启动自动检查 GitHub 新版，右下角显示检查状态，发现更新时显示更新入口。点击后下载并校验，退出后替换同目录、同文件名的 EXE 并重启；更新成功后自动删除旧版本。\n检查失败不影响本地功能。网络请求遵循初始化页面中的代理开关和端口。");
+        Card("更新如何进行","打开工具时会检查新版本。点击右下角的更新按钮后，工具会下载并检查文件，然后重新打开新版。\n暂时连不上 GitHub 时，仍可使用本地功能。");
     }
     bool copyingClipboard;
     internal Action<string> ClipboardWriter=text=>Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText,text),true);
@@ -742,19 +742,30 @@ public partial class MainWindow : Window {
     void Open(string target) { try{Process.Start(new ProcessStartInfo(target){UseShellExecute=true});}catch(Exception ex){Error(ex);} }
     string Impact(string op) {
         switch(op) {
-            case "cua-repair":return "检查并修复官方桌面应用的 CUA 组件，修复前单独备份。";
+            case "cua-repair":return "检查并修复官方桌面应用的 电脑操作组件，修复前单独备份。";
             case "proxy":return "更新当前用户 Codex 的代理配置："+ProxySummary()+"。已开启的远控转发将同步新上游；取消勾选代理并保存会同时关闭转发。";
             case "config-cleanup":return "先备份用户配置、profile 及所选项目配置，再仅移除 features.code_mode_tool_description_first 和 features.guardianv2.thread_context 的可靠布尔赋值。复杂写法保留并提示。不会重置配置或关闭 Codex；session-flags 警告需单独处理。";
-            case "init-rollback":return "恢复最新初始化备份，可能停止 Codex 进程。CUA 和已创建的工作目录不在此回滚范围内。";
+            case "init-rollback":return "恢复最新初始化备份，可能停止 Codex 进程。电脑操作组件和已创建的工作目录不在此回滚范围内。";
             case "guard-uninstall":return "移除保护器管理的登录任务和启动入口，保留当前 CLI 选择。";
             case "official-cli-update":return "更新官方独立 CLI 组件，保留保存的 CLI 选择；不安装启动保护或登录任务。请先退出 Codex。";
             case "desktop-update":return "通过 winget 更新官方 Microsoft Store 桌面版（含原生 CLI），最长等待 20 分钟；不自动重启。请先退出 Codex。";
             case "desktop-core-repair":return "请先保存工作并彻底退出 Codex。将核对当前官方桌面版，若当前版本的用户目录缺失，则复制并逐项校验四个启动组件。若目录已有异常文件、版本变化或无法识别，操作会停止，不会强制结束任务或覆盖已有目录。完成后仍需启动 Codex 验证。";
-            case "browser-check":return "只读校验当前官方浏览器组件。真实 Chrome 连接需另行验收。";
+            case "browser-check":return "只读校验当前官方浏览器组件。打开 Chrome 的效果可在对话里测试。";
             case "browser-repair":return "请先退出 Codex；备份并恢复当前官方浏览器组件。已识别的旧代理补丁会恢复为官方原始入口，未知入口修改保留并提示。";
             case "guard-update":return "从官方渠道下载并更新保护器管理的 CLI。请先关闭 Codex 桌面应用。";
             default:return "安装或修复当前用户的启动保护与登录自动维护任务。";
         }
+    }
+    int statusDone;
+    bool receivedStatus;
+    async Task WaitForStatus(Process worker){
+        await WaitForWorkerExit(worker);
+        logInputComplete=true;
+        ReadLog();
+        if(worker.ExitCode!=0)return;
+        if(!receivedStatus)throw new InvalidDataException("未能读取配置结果，请查看日志后重试。");
+        Motion.Progress(progress,100,preview);
+        banner.Text="配置读取完成";
     }
     async Task WaitForWorkerExit(Process process){
         while(!process.HasExited){await Task.Delay(300);ReadLog();UpdateStageView();}
@@ -781,16 +792,18 @@ public partial class MainWindow : Window {
             if(configOperation)compatibilityAdvice="";
             if(coreOperation)desktopCoreAdvice="";
             if(initialize){lastInitializationOptions=new Dictionary<string,object>(options);lastInitializationOptions.Remove("allowCloseRunningApp");lastInitializationOptions.Remove("closeApprovedProcesses");incompleteInitializationStages=new string[0];initBrowserRepair=Convert.ToBoolean(options["browserRepair"]);initializationProgress.Reset(options,initGuard);initializationStarted=DateTime.UtcNow;}
-            busy=true; activeOperation=op; operationTitle=title; banner.Text=title+" · 正在启动"; progress.IsIndeterminate=Motion.Enabled(preview);operationActivity.Visibility=Visibility.Visible;operationActivity.State="running";
+            busy=true; activeOperation=op; operationTitle=title; banner.Text=title+" · 正在启动"; progress.BeginAnimation(ProgressBar.ValueProperty,null);
+            progress.Value=0;statusDone=-1;receivedStatus=false;statusPercent.Visibility=op=="status"?Visibility.Visible:Visibility.Collapsed;
+            progress.IsIndeterminate=op!="status"&&Motion.Enabled(preview);operationActivity.Visibility=Visibility.Visible;operationActivity.State="running";
             if(initialize&&page=="初始化"&&wizard==2)Navigate("初始化");
             UpdateBusyControls();
             if(op=="doctor"){diagnosisContext=null;diagnosticAdvice="";}
             if(op=="model-network-check")modelNetworkReport=null;
             var id=Guid.NewGuid().ToString("N"); lastLog=OperationLogPath(id);BeginRecord(id,title,lastLog,initialize);rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;renderedComplete=false;logViewport.Reset();
             using(var process=StartOperation(op,id,disk,proxy,op=="initialize"&&initGuard,options)) {
-                var wait=WaitForWorkerExit(process);
+                var wait=op=="status"?WaitForStatus(process):WaitForWorkerExit(process);
                 if(startupRead && IsVisible && !wait.IsCompleted)
-                    await ShowWaitWhile(CreateWaitDialog("读取中请等待","正在读取当前配置和组件状态。"),wait);
+                    await ShowWaitWhile(CreateReadDialog(),wait);
                 else await wait;
                 logInputComplete=true;ReadLog();FinishRecord(process.ExitCode==0?"complete":process.ExitCode==2?"partial":"failed",initialize?initializationSummary:chineseLogText); progress.IsIndeterminate=false;
                 if(configOperation){if(compatibilityAdvice.Length==0)compatibilityAdvice=chineseLogText;banner.Text=process.ExitCode==0?"配置检查完成 · 文件结果已显示；会话参数警告需单独验证":"配置处理未全部完成 · 请查看结果和日志";progress.Value=100;repairTab=4;Navigate("连接与修复");}
@@ -811,7 +824,7 @@ public partial class MainWindow : Window {
                     }
                 }
                 else if(op=="model-network-check"){banner.Text=process.ExitCode==0?"已保存配置的模型线路检查完成":"已保存配置的模型线路检查未通过；请查看日志";progress.Value=100;repairTab=0;Navigate("连接与修复");}
-                else if(op.StartsWith("browser-")){banner.Text=process.ExitCode==0?"浏览器组件已检查 · 真实连接待验收":"浏览器操作未完成 · 可查看原因后单独重试";progress.Value=100;Navigate("连接与修复");}
+                else if(op.StartsWith("browser-")){banner.Text=process.ExitCode==0?"浏览器组件已检查 · 可在对话里测试连接":"浏览器操作未完成 · 可查看原因后单独重试";progress.Value=100;Navigate("连接与修复");}
                 else if(initialize){initExitCode=process.ExitCode;showInitializationResult=true;banner.Text=initExitCode==0?"初始化完成 · 日志已保存":initExitCode==2?"初始化部分完成 · 请重试未完成项目":"初始化未完成 · 请查看日志";if(initExitCode==0||initExitCode==2)progress.Value=100;refreshStatus=true;}
                 else if(process.ExitCode!=0) { banner.Text=title+"未完成 · 退出码 "+process.ExitCode+" · 查看日志了解原因"; if(op!="status")MessageBox.Show(this,banner.Text,title,MessageBoxButton.OK,MessageBoxImage.Warning); }
                 else {progress.Value=100;banner.Text=title+"完成 · 日志已保存"; if(op=="status" && (page=="概览"||page=="CLI 管理"))Navigate(page); if(!preview&&(op.StartsWith("guard-")||op=="desktop-update"||op=="official-cli-update"))refreshStatus=true;}
@@ -824,7 +837,7 @@ public partial class MainWindow : Window {
             if(initialize){initError=DesktopLocalization.ExceptionText(ex);banner.Text="初始化未完成 · 请查看日志";RecordUiError(ex,false);showInitializationResult=true;}
             else {FinishRecord("failed",DesktopLocalization.ExceptionText(ex));Error(ex);}
         }
-        finally {busy=false;activeOperation="";operationActivity.State="pending";operationActivity.Visibility=Visibility.Collapsed;progress.IsIndeterminate=false;if(op=="status"&&status==null){cliDetectionComplete=true;UpdateCliDetectionHint();}if(initialize)initializationRequest=null;UpdateBusyControls();}
+        finally {busy=false;activeOperation="";statusPercent.Visibility=Visibility.Collapsed;operationActivity.State="pending";operationActivity.Visibility=Visibility.Collapsed;progress.IsIndeterminate=false;if(op=="status"&&status==null){cliDetectionComplete=true;UpdateCliDetectionHint();}if(initialize)initializationRequest=null;UpdateBusyControls();}
         if(showInitializationResult){if(!initCancelled&&initExitCode==0&&initializationProgress.Outcome.Length==0){initExitCode=2;initError="未收到完整的执行摘要，未确认的步骤需检查后重试。";}RecoverInitializationResult(initExitCode,initError,initCancelled);initializationState=initCancelled?"cancelled":initExitCode==0?"complete":initExitCode==2?"partial":"failed";FinishRecord(initializationState,String.IsNullOrWhiteSpace(initError)?initializationSummary:initError);wizard=2;Navigate("初始化");RestoreInitializationWindow();if(!ShowInitializationResult(initExitCode,initError,initCancelled,initBrowserRepair))RestoreInitializationWindow();}
         if(refreshStatus && !preview) await RefreshStatusQuietly();
         if((op=="rollback-selected"||op=="rollback-delete-all")&&!preview){await RefreshStatusQuietly();if(page=="备份与回滚")Navigate(page);}
@@ -839,7 +852,17 @@ public partial class MainWindow : Window {
             else if(line.StartsWith("@@INIT_RESULT@@")){try{var result=Core.ReadJson(line.Substring(15).Trim());initializationSummary=DesktopLocalization.TranslateText(Core.Value(result,"summary",""),true);if(index>progressReadLine){initializationProgress.Finish(result);object stepValues;if(result.TryGetValue("steps",out stepValues)&&stepValues is System.Collections.IEnumerable)incompleteInitializationStages=((System.Collections.IEnumerable)stepValues).Cast<object>().OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();initializationState=Core.Value(result,"state","failed");progressReadLine=index;}display.AppendLine(initializationSummary);}catch{display.AppendLine("初始化结果无法读取。");}}
             else if(line.StartsWith("@@CONFIG_COMPAT@@")){try{compatibilityAdvice=DesktopLocalization.TranslateText(Core.Value(Core.ReadJson(line.Substring(17).Trim()),"summary",""),true);}catch{display.AppendLine("配置检查结果无法读取，请查看详细日志。");}}
             else if(line.StartsWith("@@DESKTOP_CORE@@")){try{var report=Core.ReadJson(line.Substring("@@DESKTOP_CORE@@".Length).Trim());desktopCoreAdvice=DesktopLocalization.TranslateText(Core.Value(report,"summary",""),true)+"\n桌面版本："+Core.Value(report,"version","未检测")+"\n近期日志："+DesktopLocalization.TranslateText(Core.Value(report,"signal","未检查"))+"\n组件目录："+Core.Value(report,"target","未检测");display.AppendLine(desktopCoreAdvice);}catch{display.AppendLine("桌面启动检查结果无法读取，请查看详细日志。");}}
-            else if(line.StartsWith("@@STATUS@@")) {try{status=Core.ReadJson(line.Substring(10).Trim());ApplyCliDetection(status);}catch{display.AppendLine("状态输出格式无效，请查看原始日志。");} }
+            else if(line.StartsWith("@@READ@@")&&activeOperation=="status"){
+                var read=Core.ReadJson(line.Substring(8).Trim());
+                int done=Convert.ToInt32(read["done"]);
+                if(done>statusDone){
+                    statusDone=done;
+                    Motion.Progress(progress,done*20,preview);
+                    banner.Text=Core.Value(read,"title","正在读取配置");
+                }
+                display.AppendLine(Core.Value(read,"title","正在读取配置"));
+            }
+            else if(line.StartsWith("@@STATUS@@")) {try{status=Core.ReadJson(line.Substring(10).Trim());ApplyCliDetection(status);receivedStatus=true;}catch{display.AppendLine("状态输出格式无效，请查看原始日志。");} }
             else if(line.StartsWith("@@DIAGNOSIS@@")){try{diagnosisContext=Core.ReadJson(line.Substring(13).Trim());}catch{display.AppendLine("未能读取组件检查结果；建议将依据诊断输出生成。");}}
             else if(line.StartsWith("@@PROGRESS@@")) {try{var p=Core.ReadJson(line.Substring(12).Trim());if(activeOperation=="initialize"&&index>progressReadLine){initializationProgress.Apply(p);progressReadLine=index;}banner.Text=ProgressTitle(Core.Value(p,"title",operationTitle));int step,total;if(int.TryParse(Core.Value(p,"step","0"),out step)&&int.TryParse(Core.Value(p,"total","0"),out total)&&total>1){progress.IsIndeterminate=false;progress.Value=100.0*Math.Max(0,step-1)/total;}display.AppendLine(banner.Text);}catch{display.AppendLine("阶段输出格式无效，请查看原始日志。");} }
             else {diagnostic.AppendLine(line.TrimEnd('\r'));display.AppendLine(TranslateLogLine(line.TrimEnd('\r')));}
@@ -950,7 +973,7 @@ public partial class MainWindow : Window {
         } catch { }
     }
     static string ProgressTitle(string value) {
-        var titles=new Dictionary<string,string>{{"Confirm folder-management drive","确认工作盘"},{"Run full initialization and backup","备份并完成初始化配置"},{"Install folder management and binding","安装文件夹管理并绑定工作区"},{"Check and repair CUA runtime","检查并按需修复 CUA"},{"Install and verify Luna configuration","安装并校验 Luna 配置"},{"Rebuild proxy configuration","重建代理配置"},{"Rollback latest initialization backup","回滚最新初始化备份"},{"Check CUA runtime","检查 CUA"},{"Repair CUA runtime","修复 CUA"}};
+        var titles=new Dictionary<string,string>{{"Confirm folder-management drive","确认工作盘"},{"Run full initialization and backup","备份并完成初始化配置"},{"Install folder management and binding","安装文件夹管理并绑定工作区"},{"Check and repair CUA runtime","检查并按需修复电脑操作组件"},{"Install and verify Luna configuration","安装并校验 Luna 配置"},{"Rebuild proxy configuration","重建代理配置"},{"Rollback latest initialization backup","回滚最新初始化备份"},{"Check CUA runtime","检查电脑操作组件"},{"Repair CUA runtime","修复电脑操作组件"}};
         return titles.ContainsKey(value)?titles[value]:DesktopLocalization.TranslateLine(value);
     }
     Window CreateInitializationCompletedDialog(){return CreateInitializationResultDialog(0,"",false,browserRepair.IsChecked==true);}

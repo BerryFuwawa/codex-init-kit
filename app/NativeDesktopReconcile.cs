@@ -24,6 +24,7 @@ internal static class ManagedToml {
     static string Id(IEnumerable<string> path){return String.Join("\u001f",path);}
     static Document Read(string text){
         var doc=new Document{Lines=Regex.Matches(text,"[^\\r\\n]*(?:\\r\\n|\\n|\\r|$)").Cast<Match>().Where(x=>x.Length>0).Select(x=>x.Value).ToList()};
+        var keys=new HashSet<string>(StringComparer.Ordinal);
         string[] table=new string[0];string tableId="";doc.Ends[tableId]=doc.Lines.Count;char multi='\0';int depth=0;
         for(int i=0;i<doc.Lines.Count;i++){
             var line=doc.Lines[i].TrimEnd('\r','\n');var trimmed=line.Trim();if(trimmed.Length==0||trimmed.StartsWith("#"))continue;
@@ -36,7 +37,7 @@ internal static class ManagedToml {
             if(!ConfigCompatibility.Advance(line.Substring(eq+1),ref multi,ref depth))throw new InvalidDataException("配置值无法识别，第 "+(i+1)+" 行。");
             while(multi!='\0'||depth>0){if(++i>=doc.Lines.Count)throw new InvalidDataException("配置包含未结束的多行值。");var next=doc.Lines[i].TrimEnd('\r','\n');value.Append('\n').Append(next);if(!ConfigCompatibility.Advance(next,ref multi,ref depth))throw new InvalidDataException("配置多行值无法识别。");}
             var path=table.Concat(key).ToArray();if(tableId.EndsWith("\u001f[]"))path=path.Concat(new[]{"[]"}).ToArray();
-            if(doc.Entries.Any(x=>Id(x.Path)==Id(path))&&!tableId.EndsWith("\u001f[]"))throw new InvalidDataException("配置包含重复键，未执行修改。");
+            if(!keys.Add(Id(path))&&!tableId.EndsWith("\u001f[]"))throw new InvalidDataException("配置包含重复键，未执行修改。");
             doc.Entries.Add(new Entry{First=first,Last=i,Path=path,Table=table,Value=value.ToString()});
         }
         return doc;
@@ -276,7 +277,8 @@ internal sealed class NativeDesktopReconcile {
     internal readonly List<ConfigurationEffect> Changes=new List<ConfigurationEffect>();
     internal NativeDesktopReconcile(NativePaths p,NativeServices s,NativeOptions o){paths=p;services=s;options=o;}
     string Text(string path){return File.Exists(path)?NativeData.Read(path):"";}
-    internal string Configuration(){var all=new NativeOptions{DesktopProfile=true,Folder=true,Subagents=true};return ManagedToml.Merge(Text(paths.Config),NativeInitializer.Config(paths,options),NativeInitializer.Config(paths,all));}
+    internal string Configuration(){return Configuration(Text(paths.Config));}
+    string Configuration(string original){var all=new NativeOptions{DesktopProfile=true,Folder=true,Subagents=true};return ManagedToml.Merge(original,NativeInitializer.Config(paths,options),NativeInitializer.Config(paths,all));}
     internal static string EnvironmentText(string current,NativeOptions o){
         var lines=Regex.Matches(current,"[^\\r\\n]*(?:\\r\\n|\\n|\\r|$)").Cast<Match>().Where(x=>x.Length>0).Select(x=>x.Value).ToList();var managed=new[]{"HTTP_PROXY","HTTPS_PROXY","NO_PROXY"};var desired=NativeInitializer.ProxyText(o).Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries).ToDictionary(x=>x.Split('=')[0],x=>x.Substring(x.IndexOf('=')+1),StringComparer.OrdinalIgnoreCase);var found=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var output=new StringBuilder();string nl=current.Contains("\r\n")?"\r\n":"\n";
         foreach(var line in lines){var m=Regex.Match(line,@"^\s*(?:export\s+)?(?<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<value>[^\r\n]*)");var key=m.Groups["key"].Value;if(!m.Success||!managed.Contains(key,StringComparer.OrdinalIgnoreCase)){output.Append(line);continue;}if(!desired.ContainsKey(key)||!found.Add(key))continue;var old=m.Groups["value"].Value.Trim().Trim('"','\'');if(key.Equals("NO_PROXY",StringComparison.OrdinalIgnoreCase)){desired[key]=String.Join(",",old.Split(',').Select(x=>x.Trim()).Where(x=>x.Length>0).Concat(new[]{"localhost","127.0.0.1","::1"}).Distinct(StringComparer.OrdinalIgnoreCase));}output.Append(old==desired[key]?line:key+"="+desired[key]+nl);}
@@ -296,7 +298,13 @@ internal sealed class NativeDesktopReconcile {
         var result=new NativeResult{state="failed"};if(!options.Confirm){result.state="cancelled";return result;}options.Validate(paths);
         // 先计算所有文本；解析失败不能留下半份新配置。
         foreach(var file in new[]{paths.Config,paths.Env,paths.Agents})originals[file]=Text(file);
-        string config=proxyOnly?null:Configuration(),env=EnvironmentText(Text(paths.Env),options),rules=proxyOnly?null:RulesText(Text(paths.Agents),NativeInitializer.Rules(paths,options),paths);
+        string config=null,rules=null;
+        string env=EnvironmentText(originals[paths.Env],options);
+        if(!proxyOnly){
+            var prepareConfig=System.Threading.Tasks.Task.Run(()=>Configuration(originals[paths.Config]));
+            try{rules=RulesText(originals[paths.Agents],NativeInitializer.Rules(paths,options),paths);}
+            finally{config=prepareConfig.GetAwaiter().GetResult();}
+        }
         Action<string,Action> step=(name,body)=>{try{body();result.Add(name,"complete","检查与所需修改已完成。");}catch(Exception ex){result.Add(name,"failed",ex.Message);services.Log(name+"未完成："+ex.Message);}};
         step("配置与代理",()=>{bool changed=false;if(!proxyOnly)changed=Write(paths.Config,config);changed=Write(paths.Env,env)||changed;if(NativeUserProxy.Apply(services.Registry,options,Backup)){changed=true;ConfigurationEffect.Record(Changes,"env","已保存当前 Windows 用户代理与桌面 Node 代理开关；其他读取这些变量的程序也会采用该设置。关闭代理时移除用户代理和 Node 开关，保留直连排除项。");}services.Log(changed?"所选配置已准备；未管理配置、设备登记、凭据及连接数据保留。":"配置与代理一致，跳过写入；保留当前运行中的连接。");});
         if(!proxyOnly){

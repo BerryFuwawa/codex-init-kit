@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.4.0",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.0/CodexInitKit.exe",
-  "sha256": "263bfedb685aca80ebb1e7a1e05b3954bd67ba3611cdd60523dcd14d59ed34c1",
-  "notes": "新版深色界面让输入和选择更清楚，初始化翻页更快。"
+  "version": "2.4.1",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.1/CodexInitKit.exe",
+  "sha256": "f1dd898dff55ae361c905a1ca71b644e1167c01a10d2e6c1ad0f9f99fa7a6b12",
+  "notes": "读取配置和初始化更快，新增动态进度百分比，更新深蓝色界面与操作提示。"
 }

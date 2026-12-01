@@ -29,10 +29,10 @@ public partial class MainWindow {
         }
         playwrightCli.Content="Playwright CLI";
         chromeDevToolsMcp.Content="Chrome DevTools MCP";
-        SetFeatureHint(folderManagement,"创建标准工作目录，并将 Codex 工作区绑定到所选盘符。");
+        SetFeatureHint(folderManagement,"在选中的工作盘上创建目录，供 Codex 存放新任务和项目。");
         SetFeatureHint(antiOverDefense,"为 Codex 写入工作规则，避免为实际用不到的情况增加复杂度。");
         SetFeatureHint(workJournal,"让 Codex 主动记录关键进度、证据、等待项和下一步，换对话后也能接着做。");
-        SetFeatureHint(commandLineFirst,"有可靠命令行工具时，让 Codex 优先直接执行和核验。");
+        SetFeatureHint(commandLineFirst,"有合适的命令行工具时，让 Codex 优先使用并检查结果。");
         SetFeatureHint(openSourceReference,"开发新功能时，Codex 会参考 GitHub 上的类似做法，再决定使用现成工具、借鉴思路或自行实现。");
         SetFeatureHint(memories,"允许 Codex 生成和使用本地记忆。关闭时保留已有记忆文件。");
         SetFeatureHint(guard,"检查和修复 Codex CLI 的启动入口，并安装登录时的维护任务。");
@@ -95,8 +95,8 @@ public partial class MainWindow {
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         var main=new StackPanel();
         var header=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,1,0,5),Background=Brushes.Transparent};
-        var state=T("已安装",11,B("#BEE3D2"));state.Margin=new Thickness(0);
-        header.Children.Add(new Border{Child=state,Background=B("#32574D"),CornerRadius=new CornerRadius(6),Padding=new Thickness(6,3,6,3),
+        var state=T("已安装",11,B("#C6D6C8"));state.Margin=new Thickness(0);
+        header.Children.Add(new Border{Child=state,Background=B("#40564E"),CornerRadius=new CornerRadius(6),Padding=new Thickness(6,3,6,3),
             Margin=new Thickness(0,0,8,0),VerticalAlignment=VerticalAlignment.Center});
         var label=T(Convert.ToString(choice.Content),13,TextBrush);
         label.Margin=new Thickness(0);

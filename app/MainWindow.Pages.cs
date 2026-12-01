@@ -19,6 +19,7 @@ public partial class MainWindow {
     readonly Dictionary<string,TextBlock[]> stageLabels=new Dictionary<string,TextBlock[]>();
     System.Windows.Shapes.Path pageHeadingIcon;
     ProgressBar stageProgress;
+    TextBlock statusPercent;
     TextBlock stageHeading,stageCounter,stageElapsed;
     int configurationTab,repairTab=0,progressReadLine=-1;
     string initializationState="";
@@ -70,7 +71,11 @@ public partial class MainWindow {
         operationActivity.VerticalAlignment=VerticalAlignment.Center;
         operationActivity.Visibility=Visibility.Collapsed;
         banner.VerticalAlignment=VerticalAlignment.Center;
-        statusLine.Children.Add(operationActivity);statusLine.Children.Add(banner);line.Children.Add(statusLine);
+        statusLine.Children.Add(operationActivity);
+        var readPercent=T("",11,MorandiTheme.Accent);
+        readPercent.Margin=new Thickness(0,0,6,0);readPercent.VerticalAlignment=VerticalAlignment.Center;
+        readPercent.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Value"){Source=progress,StringFormat="{0:0}%"});
+        readPercent.Visibility=Visibility.Collapsed;statusPercent=readPercent;statusLine.Children.Add(readPercent);statusLine.Children.Add(banner);line.Children.Add(statusLine);
         var updates=new StackPanel{HorizontalAlignment=HorizontalAlignment.Right};updateNotice=Button("检测到更新，点击更新",async()=>await InstallUpdate(),false);updateNotice.Visibility=Visibility.Collapsed;updateNotice.Margin=new Thickness(0);updateNotice.Padding=new Thickness(8,3,8,3);updates.Children.Add(updateNotice);updateStatus.FontSize=11;updateStatus.Foreground=MutedBrush;updateStatus.Text="自动检查更新";updates.Children.Add(updateStatus);Grid.SetColumn(updates,1);line.Children.Add(updates);bottom.Children.Add(line);
         progress.Style=(Style)Resources["KitProgress"];progress.Height=3;progress.Maximum=100;progress.Margin=new Thickness(0,7,0,0);bottom.Children.Add(progress);Grid.SetRow(bottom,4);main.Children.Add(bottom);
     }
@@ -117,7 +122,7 @@ public partial class MainWindow {
         var guide=Button("遇到了未知错误？查看官方独立 CLI",GuideOfficialCli,false);
         guide.Name="OfficialCliGuide";
         guide.Tag=UiIcons.For("切换");
-        guide.Background=MorandiTheme.Danger;
+        guide.Background=MorandiTheme.Danger;guide.Foreground=Brushes.White;
         guide.FontSize=11;
         guide.Padding=new Thickness(10,6,10,6);
         guide.Margin=new Thickness(0,4,0,4);
@@ -224,10 +229,10 @@ public partial class MainWindow {
     }
     void ExecutionPage(){
         stageLabels.Clear();stageIndicators.Clear();var completed=!(busy&&activeOperation=="initialize");var p=Card(completed?initializationState=="partial"?"部分完成，有项目待处理":initializationState=="complete"?"初始化已完成":initializationState=="failed"?"初始化未完成":initializationState=="cancelled"?"已取消初始化":"初始化结果":"正在初始化",completed?"完成情况与后续操作见下方。":"处理中，请保留窗口。");
-        var nextActions=new StackPanel();if(completed)p.Children.Add(nextActions);stageHeading=T("正在准备初始化…",16,TextBrush);stageCounter=T("",12,MutedBrush);stageElapsed=T("",11,MutedBrush);p.Children.Add(stageHeading);stageProgress=new ProgressBar{Height=9,Maximum=100,Style=(Style)Resources["KitProgress"],Margin=new Thickness(0,7,0,8)};p.Children.Add(stageProgress);p.Children.Add(stageCounter);p.Children.Add(stageElapsed);
+        var nextActions=new StackPanel();if(completed)p.Children.Add(nextActions);stageHeading=T("正在准备初始化…",16,TextBrush);stageCounter=T("",12,MutedBrush);stageElapsed=T("",11,MutedBrush);p.Children.Add(stageHeading);stageProgress=new ProgressBar{Height=9,Maximum=100,Style=(Style)Resources["KitProgress"],Margin=new Thickness(0,7,0,8)};p.Children.Add(Meter(stageProgress));p.Children.Add(stageCounter);p.Children.Add(stageElapsed);
         foreach(var stage in initializationProgress.Stages){var row=new Grid{Margin=new Thickness(0,4,0,4)};row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(23)});row.ColumnDefinitions.Add(new ColumnDefinition());row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(100)});var icon=new ActivityIndicator{Width=18,Height=18,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,1,0,0),AllowMotion=!preview};var title=T(stage.Title,13,TextBrush);var state=T("待执行",12,MutedBrush);Grid.SetColumn(title,1);Grid.SetColumn(state,2);row.Children.Add(icon);row.Children.Add(title);row.Children.Add(state);p.Children.Add(row);stageIndicators[stage.Id]=icon;stageLabels[stage.Id]=new[]{title,state};if(completed&&(stage.State=="incomplete"||stage.State=="uncertain"))p.Children.Add(T(stage.Detail,12,MorandiTheme.Warning));}
         if(completed&&!String.IsNullOrWhiteSpace(initializationSummary))p.Children.Add(new Expander{Header="完整执行摘要",Content=T(initializationSummary,12,MutedBrush)});
-        if(completed){if(initializationProgress.Effects.Count>0){var effectsPanel=new StackPanel();foreach(var effect in initializationProgress.Effects){effectsPanel.Children.Add(T(effect.name,14,TextBrush));effectsPanel.Children.Add(T(effect.Detail,12,MutedBrush));}p.Children.Add(new Expander{Header="本次变更何时生效",Content=effectsPanel,IsExpanded=true});}else if(initializationProgress.EffectsKnown)p.Children.Add(T(initializationState=="complete"?"本次没有记录到配置或组件变更，无需为本次检查重启。已有连接是否正常仍以实际验收为准。":"本次没有记录到已保存的变更；未完成项目和生效状态请查看步骤详情。",12,MutedBrush));}
+        if(completed){if(initializationProgress.Effects.Count>0){var effectsPanel=new StackPanel();foreach(var effect in initializationProgress.Effects){effectsPanel.Children.Add(T(effect.name,14,TextBrush));effectsPanel.Children.Add(T(effect.Detail,12,MutedBrush));}p.Children.Add(new Expander{Header="本次变更何时生效",Content=effectsPanel,IsExpanded=true});}else if(initializationProgress.EffectsKnown)p.Children.Add(T(initializationState=="complete"?"设置和组件均无变化，无需重启。可在「连接与修复」测试连接。":"本次没有记录到已保存的变更；未完成项目和生效状态请查看步骤详情。",12,MutedBrush));}
         log.Height=230;var details=new Expander{Header="执行详情",IsExpanded=!logViewport.Following,Content=log,Margin=new Thickness(0,9,0,7)};p.Children.Add(details);details.Expanded+=(s,e)=>{Dispatcher.BeginInvoke(new Action(()=>logViewport.Attach()));};
         if(completed&&initializationState=="complete")nextActions.Children.Add(T(browserToolsPreview?"预览流程已完成。这次没有安装组件或写入 Codex 配置。":"配置已保存。下次从原来的 Codex 图标打开即可。",12,Accent));
         if(completed&&incompleteInitializationStages.Length>0&&lastInitializationOptions!=null)Row(nextActions,Button(RequiresFullInitializationRetry()?"重新执行初始化":"仅重试未完成项",async()=>await RetryIncompleteInitialization(),true));
@@ -239,7 +244,7 @@ public partial class MainWindow {
         stageHeading.Text=active==null?(busy&&activeOperation=="initialize"?"正在准备下一步…":initializationState=="partial"?"部分项目未完成，可查看原因后单独处理":"执行已结束"):(active.Detail.Length>0?active.Detail:active.Title);
         stageCounter.Text="已处理 "+initializationProgress.Finished+" / "+initializationProgress.Stages.Count+" 项 · 已完成 "+initializationProgress.Complete+" 项";
         var elapsed=(initializationProgress.Ended??DateTime.UtcNow)-initializationProgress.Started;stageElapsed.Text="已用时 "+elapsed.ToString(@"mm\:ss");stageProgress.IsIndeterminate=busy&&activeOperation=="initialize"&&initializationProgress.Stages.Count==0;
-        if(Math.Abs(stageProgress.Value-initializationProgress.Value)>.01){if(!preview&&SystemParameters.ClientAreaAnimation)stageProgress.BeginAnimation(System.Windows.Controls.Primitives.RangeBase.ValueProperty,new DoubleAnimation(initializationProgress.Value,TimeSpan.FromMilliseconds(220)){EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}},HandoffBehavior.SnapshotAndReplace);else stageProgress.Value=initializationProgress.Value;}
+        Motion.Progress(stageProgress,initializationProgress.Value,preview);
         foreach(var stage in initializationProgress.Stages){TextBlock[] parts;if(!stageLabels.TryGetValue(stage.Id,out parts))continue;stageIndicators[stage.Id].State=stage.State;parts[1].Text=stage.State=="complete"?"完成":stage.State=="uncertain"?"待核对":stage.State=="incomplete"?"未完成":stage.State=="running"?"正在处理":stage.State=="skipped"?"已跳过":"待执行";parts[1].Foreground=(stage.State=="incomplete"||stage.State=="uncertain")?MorandiTheme.Warning:MutedBrush;parts[0].ToolTip=String.IsNullOrWhiteSpace(stage.Detail)?null:stage.Detail;}
     }
     void RepairPage(){
@@ -248,9 +253,9 @@ public partial class MainWindow {
         if(repairTab==1){BrowserConnection();return;}
         subtitle.Text="先检查，再按需修复。修改前会说明影响范围。";
         if(repairTab==0){var p=Card("诊断助手","检查 CLI 与桌面组件，给出后续建议。");p.Children.Add(T(diagnosticAdvice.Length>0?diagnosticAdvice:"诊断只读取状态，不自动执行修复。",13,MutedBrush));Row(p,Button("开始诊断",async()=>await Run("doctor","诊断助手",false),true),Button("查看详细日志",()=>Navigate("日志"),false));}
-        else if(repairTab==2){var p=Card("电脑操作组件（CUA）","对照当前官方桌面版，检查浏览器自动化组件。");Row(p,Button("检查 CUA",async()=>await Run("cua-check","CUA 组件",false),true),Button("检查并修复",async()=>await Run("cua-repair","CUA 修复",true),false));p.Children.Add(T("按需备份并修复；不会重置模型或工作目录。",12,MutedBrush));}
-        else if(repairTab==3){var p=Card("桌面启动修复","针对 EPERM / rename_staging 等组件复制问题。");p.Children.Add(T(desktopCoreAdvice.Length>0?desktopCoreAdvice:"先检查近期日志；修复前请保存工作并退出 Codex。",13,MutedBrush));Row(p,Button("检查启动问题",async()=>await Run("desktop-core-check","桌面启动检查",false),true),Button("修复桌面启动组件",async()=>await Run("desktop-core-repair","桌面启动修复",true),false));}
-        else{var p=Card("配置兼容检查","先备份，再定向清理已失效的配置项。");p.Children.Add(T("项目目录（可选）",12,MutedBrush));var input=new TextBox{Text=compatibilityProjectPath,Style=(Style)Resources["KitInput"]};input.TextChanged+=(s,e)=>compatibilityProjectPath=input.Text;p.Children.Add(input);Row(p,Button("检查配置",async()=>await Run("config-check","配置兼容检查",false),true),Button("清理已废弃配置",async()=>await Run("config-cleanup","定向清理配置",true),false));p.Children.Add(T(compatibilityAdvice.Length>0?compatibilityAdvice:"会话参数警告需结合桌面版与 CLI 版本核对。",12,MutedBrush));}
+        else if(repairTab==2){var p=Card("电脑操作组件","对照当前官方桌面版，检查浏览器自动化组件。");Row(p,Button("检查电脑操作组件",async()=>await Run("cua-check","电脑操作组件",false),true),Button("检查并修复",async()=>await Run("cua-repair","电脑操作修复",true),false));p.Children.Add(T("按需备份并修复；不会重置模型或工作目录。",12,MutedBrush));}
+        else if(repairTab==3){var p=Card("桌面启动修复","Codex 打不开，或更新后提示文件无法复制时，可在这里检查。");p.Children.Add(T(desktopCoreAdvice.Length>0?desktopCoreAdvice:"先检查近期日志；修复前请保存工作并退出 Codex。",13,MutedBrush));Row(p,Button("检查启动问题",async()=>await Run("desktop-core-check","桌面启动检查",false),true),Button("修复桌面启动组件",async()=>await Run("desktop-core-repair","桌面启动修复",true),false));}
+        else{var p=Card("配置兼容检查","查找旧版留下的设置。清理前会先备份。");p.Children.Add(T("项目目录（可选）",12,MutedBrush));var input=new TextBox{Text=compatibilityProjectPath,Style=(Style)Resources["KitInput"]};input.TextChanged+=(s,e)=>compatibilityProjectPath=input.Text;p.Children.Add(input);Row(p,Button("检查配置",async()=>await Run("config-check","配置兼容检查",false),true),Button("清理已废弃配置",async()=>await Run("config-cleanup","清理旧设置",true),false));p.Children.Add(T(compatibilityAdvice.Length>0?compatibilityAdvice:"如果只有某个对话提示设置无效，请同时检查桌面版和 CLI 的版本。",12,MutedBrush));}
     }
     void CliPage(){
         subtitle.Text="查看已选的 CLI，检查或修复启动工具。";var mode=Core.Value(status,"runtimeMode","");var grid=new Grid{Margin=new Thickness(0,0,0,11)};grid.ColumnDefinitions.Add(new ColumnDefinition());grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -259,7 +264,7 @@ public partial class MainWindow {
         var left=Surface(native);left.Margin=new Thickness(0,0,8,0);grid.Children.Add(left);var right=Surface(standalone);Grid.SetColumn(right,1);grid.Children.Add(right);content.Children.Add(grid);
         content.Children.Add(T("更换 CLI 类型请在「初始化 → 功能选择」中选择，再完成初始化。",12,MutedBrush));
         if(mode!="DesktopNative"&&mode!="OfficialStandalone")Row(content,Button("重新检测 CLI",async()=>await Run("status","重新检测 CLI",false),false));
-        var updatePanel=Card("组件更新","更新组件与切换模式分别执行。");Row(updatePanel,Button("更新官方独立 CLI",async()=>await Run("official-cli-update","更新官方独立 CLI",true),true),Button("更新桌面版（含原生 CLI）",async()=>await Run("desktop-update","更新桌面版",true),false));
+        var updatePanel=Card("组件更新","可分别更新桌面版和独立 CLI。");Row(updatePanel,Button("更新官方独立 CLI",async()=>await Run("official-cli-update","更新官方独立 CLI",true),true),Button("更新桌面版（含原生 CLI）",async()=>await Run("desktop-update","更新桌面版",true),false));
         var protect=Card("启动保护",Core.Value(status,"protectionInstalled","")=="True"?"已安装 · 登录时自动检查与维护":"未安装，或尚未读取状态");Row(protect,Button("安装 / 修复保护",async()=>await Run("guard-install","安装启动保护",true),true),Button("诊断助手",async()=>{repairTab=0;Navigate("连接与修复");await Run("doctor","诊断助手",false);},false),Button("卸载启动保护",async()=>await Run("guard-uninstall","卸载启动保护",true),false));
     }
     Window DialogWindow(string title,double width){
@@ -282,6 +287,25 @@ public partial class MainWindow {
         TextBlock text;WrapPanel actions;var dialog=CreateMessageDialog(title,message,out text,out actions);
         if(confirmation){var cancel=Button("取消",()=>Motion.Close(dialog,false,preview),false);cancel.IsDefault=true;cancel.IsCancel=true;actions.Children.Add(cancel);}
         var accept=Button(confirmation?"确认并继续":"知道了",()=>Motion.Close(dialog,true,preview),true);accept.IsDefault=!confirmation;actions.Children.Add(accept);return dialog;
+    }
+    FrameworkElement Meter(ProgressBar bar){
+        var row=new DockPanel();
+        var percent=T("",14,MorandiTheme.Accent);
+        percent.Margin=new Thickness(10,0,0,0);percent.MinWidth=42;
+        percent.TextAlignment=TextAlignment.Right;percent.VerticalAlignment=VerticalAlignment.Center;
+        percent.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Value"){Source=bar,StringFormat="{0:0}%"});
+        DockPanel.SetDock(percent,Dock.Right);row.Children.Add(percent);row.Children.Add(bar);
+        return row;
+    }
+    Window CreateReadDialog(){
+        var dialog=CreateWaitDialog("读取中请等待","正在读取当前配置和组件状态。");
+        var panel=(StackPanel)((Border)dialog.Content).Child;
+        var note=(TextBlock)panel.Children[1];
+        note.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=banner});
+        var bar=new ProgressBar{Maximum=100,Height=7,Style=(Style)Resources["KitProgress"]};
+        bar.SetBinding(ProgressBar.ValueProperty,new System.Windows.Data.Binding("Value"){Source=progress,Mode=System.Windows.Data.BindingMode.OneWay});
+        panel.Children.Add(Meter(bar));
+        return dialog;
     }
     Window CreatePreflightDialog(){
         return CreateWaitDialog("正在准备初始化","正在检查 Codex 是否运行，以及本次选择的设置。检查完成后会自动继续。");
