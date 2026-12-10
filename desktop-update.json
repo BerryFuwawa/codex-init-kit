@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.2",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.2/CodexInitKit.exe",
-    "sha256":  "3da770a5a7e50478c26cc455f5a0b6eb9e80617e929f7b0f5a035112709f0a09",
-    "notes":  "可保存 Playwright 首选浏览器，修复列表滚动并新增清除日志，补充远控转发说明。"
+    "version":  "2.4.3",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.3/CodexInitKit.exe",
+    "sha256":  "68adde41c33bc53362b5c03dada6fe5c69c23c6f4ad468a703af8cbe407479f8",
+    "notes":  "官方独立 CLI 支持登录后自动更新。Playwright 新增连接验证和令牌教程，默认在后台运行。"
 }

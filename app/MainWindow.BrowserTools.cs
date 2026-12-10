@@ -28,6 +28,8 @@ public partial class MainWindow {
     bool browserToolsPreview;
     bool previewFirefoxReady;
     string previewPreferredBrowser="";
+    readonly HashSet<string> previewVerifiedPlaywrightBrowsers=new HashSet<string>();
+    bool previewPlaywrightVerificationSucceeds=true;
 
     void ConfigureFeatureHints(){
         foreach(var choice in new[]{playwrightCli,chromeDevToolsMcp}){
@@ -46,6 +48,7 @@ public partial class MainWindow {
         SetFeatureHint(cuaRepair,"检查电脑操作组件，并在组件缺失或损坏时修复。");
         SetFeatureHint(browserRepair,"检查现有 Codex 浏览器组件，必要时恢复官方文件。");
         SetFeatureHint(officialCliUpdate,"检查并更新官方独立 Codex CLI。");
+        SetFeatureHint(officialCliAutoUpdate,"登录 Windows 后在后台更新官方独立 CLI。Codex 正在运行时稍后再试。");
         SetFeatureHint(desktopUpdate,"通过 Microsoft Store 更新 Codex 桌面版及自带的 CLI。");
         SetFeatureHint(subagents,"允许父模型把可并行的任务分给子代理。可自动指派，也可指定子模型与思考强度。");
         SetFeatureHint(playwrightCli,"适合点击、填表和读取页面。可独立启动 Chrome、Edge 或 Firefox，也可通过扩展接入已有的 Chrome 或 Edge 标签页。");
@@ -198,7 +201,16 @@ public partial class MainWindow {
     }
 
     bool PlaywrightNeedsBrowserChoice(){
-        return PlaywrightEnabledForReview()&&ReadPlaywrightBrowserChoice().Length==0;
+        if(!PlaywrightEnabledForReview())return false;
+        var browser=ReadPlaywrightBrowserChoice();
+        if(browser.Length==0)return true;
+        if(!PlaywrightCredentials.UsesExtension(browser))return false;
+        try{return !PlaywrightTokenVerified(browser);}
+        catch(System.ComponentModel.Win32Exception){return true;}
+    }
+
+    bool PlaywrightTokenVerified(string browser){
+        return preview?previewVerifiedPlaywrightBrowsers.Contains(browser):PlaywrightCredentials.ReadVerified(browser)!=null;
     }
 
     string ReadPlaywrightBrowserChoice(){
@@ -261,20 +273,48 @@ public partial class MainWindow {
         RadioButton[] browsers;
         TextBlock preferenceStatus;
         var preference=PlaywrightBrowserChoices(saved,out browsers,out preferenceStatus);
-        var setup=new WrapPanel{Margin=new Thickness(0,0,0,12)};
+        var setup=new WrapPanel{Margin=new Thickness(0,0,0,6)};
         var browserSettings=new StackPanel();
         browserSettings.Children.Add(setup);
+        browserSettings.Children.Add(PlaywrightSettingsDivider());
         browserSettings.Children.Add(preference);
+        var tokenBox=new PasswordBox{
+            Name="PlaywrightToken",Style=(Style)Resources["KitPasswordInput"],MaxLength=560
+        };
+        System.Windows.Automation.AutomationProperties.SetName(tokenBox,"令牌 / Token 填写");
+        var tokenSection=new StackPanel{Margin=new Thickness(0,2,0,4),Visibility=Visibility.Collapsed};
+        tokenSection.Children.Add(PlaywrightSettingsDivider());
+        var tokenHeading=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,5)};
+        var tokenTitle=T("令牌 / Token 填写",13,TextBrush);
+        tokenTitle.VerticalAlignment=VerticalAlignment.Center;
+        tokenTitle.Margin=new Thickness(0);
+        tokenHeading.Children.Add(tokenTitle);
+        tokenSection.Children.Add(tokenHeading);
+        tokenSection.Children.Add(T("安装后点击「Playwright Extension」图标，在 Token 区域点右侧复制按钮，再粘贴到下方。",12,MutedBrush));
+        tokenSection.Children.Add(tokenBox);
+        var tokenActions=new WrapPanel{Margin=new Thickness(0,4,0,0)};
+        var tokenStatus=T("",12,MutedBrush);
+        tokenSection.Children.Add(tokenActions);
+        tokenSection.Children.Add(tokenStatus);
+        browserSettings.Children.Add(tokenSection);
         var canPrepareFirefox=duringInitialization||playwrightInstallation==BrowserToolInstallation.Managed;
         var setupHint="Chrome 和 Edge 可安装扩展来操作已打开的网页。"+
             (canPrepareFirefox?"使用 Firefox 需要先下载 Playwright 专用版。":"可以先选择 Firefox，完成初始化后再下载专用版。");
-        var dialog=CreateMessageDialog(PlaywrightExtensionTitle,setupHint,out note,out actions,browserSettings);
-        bool downloading=false;
-        dialog.Closing+=(s,e)=>e.Cancel=downloading;
+        var dialog=CreateMessageDialog(PlaywrightExtensionTitle,setupHint,out note,out actions,browserSettings,435);
+        var tokenHelp=Button("帮助我",()=>PresentResultDialog(CreatePlaywrightTokenHelp(dialog)),false);
+        tokenHelp.Tag=null;
+        tokenHelp.FontSize=12;
+        tokenHelp.Height=26;
+        tokenHelp.Padding=new Thickness(9,2,9,2);
+        tokenHelp.Margin=new Thickness(9,0,0,0);
+        tokenHelp.VerticalAlignment=VerticalAlignment.Center;
+        tokenHeading.Children.Add(tokenHelp);
+        bool downloading=false,verifying=false,tokenTyped=false;
+        dialog.Closing+=(s,e)=>{e.Cancel=downloading||verifying;if(!e.Cancel)tokenBox.Clear();};
         dialog.PreviewKeyDown+=(s,e)=>{
             if(e.Key!=System.Windows.Input.Key.Escape)return;
             e.Handled=true;
-            if(!downloading)Motion.Close(dialog,false,preview);
+            if(!downloading&&!verifying)Motion.Close(dialog,false,preview);
         };
         foreach(var browser in new[]{"Chrome","Edge"}){
             var button=Button(browser+" 扩展",()=>OpenPlaywrightExtensionStore(browser,note),false);
@@ -316,10 +356,6 @@ public partial class MainWindow {
         StylePlaywrightBrowserButton(firefox,"准备 Firefox");
         firefox.IsEnabled=canPrepareFirefox;
         setup.Children.Add(firefox);
-        if(requiredForReview){
-            preferenceStatus.Text="请先选择一个首选浏览器，再点「关闭」返回查看变更。";
-            preferenceStatus.Foreground=MorandiTheme.Warning;
-        }
         var next=Button(duringInitialization?"下一步":"关闭",()=>{
             var choice=browsers.SingleOrDefault(item=>item.IsChecked==true);
             if(choice==null)return;
@@ -336,19 +372,136 @@ public partial class MainWindow {
             }
         },true);
         next.IsDefault=true;
-        next.IsEnabled=saved.Length>0;
         next.Margin=new Thickness(8,4,0,4);
-        foreach(var browser in browsers)browser.Checked+=(s,e)=>{
-            next.IsEnabled=true;
-            preferenceStatus.Text=requiredForReview?"点击「关闭」保存选择，然后再点「查看变更」。":"Codex 开始新的网页任务时会优先使用所选浏览器。";
-            preferenceStatus.Foreground=MutedBrush;
+        Func<string> selected=()=>browsers.Where(item=>item.IsChecked==true).Select(item=>(string)item.Tag).FirstOrDefault()??"";
+        Action<bool> updateNext=verified=>{
+            var browser=selected();
+            bool needsToken=PlaywrightCredentials.UsesExtension(browser);
+            next.IsEnabled=!verifying&&browser.Length>0&&(!needsToken||!tokenTyped&&(verified||!requiredForReview));
+            if(requiredForReview){
+                preferenceStatus.Text=browser.Length==0?"请先选择首选浏览器。Chrome 或 Edge 还需要验证令牌连接。"
+                    :needsToken&&!verified?"验证通过后，点击「关闭」返回，再点「查看变更」。"
+                    :"点击「关闭」保存选择，然后再点「查看变更」。";
+                preferenceStatus.Foreground=browser.Length==0?MorandiTheme.Warning:MutedBrush;
+            }
         };
+        var verify=Button("验证连接",async()=>{
+            var browser=selected();
+            if(verifying||!PlaywrightCredentials.UsesExtension(browser))return;
+            bool verified=false;
+            try{
+                var token=tokenTyped?PlaywrightCredentials.ParseCopiedToken(tokenBox.Password):preview?null:PlaywrightCredentials.Read(browser);
+                if(!PlaywrightCredentials.IsToken(token)){
+                    tokenStatus.Text="请先粘贴扩展中的令牌。";
+                    tokenStatus.Foreground=MorandiTheme.Warning;
+                    return;
+                }
+                verifying=true;
+                updateNext(false);
+                actions.IsEnabled=setup.IsEnabled=preference.IsEnabled=tokenSection.IsEnabled=false;
+                tokenStatus.Foreground=MutedBrush;
+                tokenStatus.Text="正在验证连接…";
+                if(preview){
+                    previewVerifiedPlaywrightBrowsers.Remove(browser);
+                    verified=previewPlaywrightVerificationSucceeds;
+                    if(verified)previewVerifiedPlaywrightBrowsers.Add(browser);
+                }
+                else{
+                    var options=Core.NormalizeOptions(ProxyOptions());
+                    var currentPort=Port();
+                    verified=await Task.Run(()=>{
+                        var paths=CodexKit.Native.NativePaths.Current();
+                        var services=NativeDesktopWorker.Services(paths,options,currentPort,line=>{});
+                        var proxy=NativeDesktopWorkflow.Options(options,currentPort).ProxyUrl;
+                        PlaywrightCredentials.RequireVerification(browser);
+                        if(new NativeBrowserTools(paths,services,proxy).VerifyPlaywrightConnection(browser,token)!=0)return false;
+                        PlaywrightCredentials.Save(browser,token);
+                        return true;
+                    });
+                }
+                if(verified){tokenBox.Clear();tokenTyped=false;}
+                tokenStatus.Text=verified?"✓ 连接已验证 · 令牌已保存":"连接未通过，请核对所选浏览器、扩展与令牌后重试。";
+                tokenStatus.Foreground=verified?MorandiTheme.Success:MorandiTheme.Warning;
+            }catch(Exception){
+                tokenStatus.Text="验证未完成，请检查扩展及 Windows 凭据管理器后重试。";
+                tokenStatus.Foreground=MorandiTheme.Warning;
+            }finally{
+                verifying=false;
+                actions.IsEnabled=setup.IsEnabled=preference.IsEnabled=tokenSection.IsEnabled=true;
+                updateNext(verified);
+            }
+        },false);
+        tokenActions.Children.Add(verify);
+        Action updateTokenSection=()=>{
+            var browser=selected();
+            bool applies=PlaywrightCredentials.UsesExtension(browser);
+            tokenSection.Visibility=applies?Visibility.Visible:Visibility.Collapsed;
+            bool verified=false;
+            try{verified=applies&&!tokenTyped&&PlaywrightTokenVerified(browser);}
+            catch(Exception){tokenStatus.Text="无法读取 Windows 凭据，请重新验证连接。";tokenStatus.Foreground=MorandiTheme.Warning;updateNext(false);return;}
+            tokenStatus.Text=verified?"✓ 连接已验证 · 令牌已保存":applies?"令牌保存在本机 Windows 凭据管理器。":"";
+            tokenStatus.Foreground=verified?MorandiTheme.Success:MutedBrush;
+            updateNext(verified);
+        };
+        tokenBox.PasswordChanged+=(s,e)=>{
+            using(var password=tokenBox.SecurePassword)tokenTyped=password.Length>0;
+            if(!verifying)updateTokenSection();
+        };
+        foreach(var browser in browsers)browser.Checked+=(s,e)=>{
+            tokenBox.Clear();
+            updateTokenSection();
+        };
+        updateTokenSection();
         actions.Children.Add(next);
         return dialog;
     }
 
+    Window CreatePlaywrightTokenHelp(Window owner){
+        var steps=new StackPanel();
+        AddPlaywrightTokenHelpStep(steps,"第1步：点开浏览器扩展，直接点「Playwright Extension」图标。",
+            "Extension","浏览器扩展菜单中的 Playwright Extension。");
+        AddPlaywrightTokenHelpStep(steps,"第2步：在 Token 区域点右侧复制按钮，再粘贴到 Init Kit。",
+            "Copy","Token 区域右侧的复制按钮用红框标出。");
+        TextBlock empty;
+        WrapPanel actions;
+        var help=CreateMessageDialog("获取 Playwright 令牌","",out empty,out actions,steps,500);
+        empty.Visibility=Visibility.Collapsed;
+        if(owner.IsVisible)help.Owner=owner;
+        var close=Button("关闭",()=>Motion.Close(help,true,preview),true);
+        close.IsDefault=true;
+        close.IsCancel=true;
+        actions.Children.Add(close);
+        return help;
+    }
+
+    void AddPlaywrightTokenHelpStep(StackPanel steps,string instruction,string asset,string description){
+        steps.Children.Add(T(instruction,13,TextBrush));
+        using(var stream=typeof(MainWindow).Assembly.GetManifestResourceStream("Native.PlaywrightTokenHelp-"+asset+".png")){
+            var screenshot=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+            screenshot.Freeze();
+            var guide=new Image{Source=screenshot,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
+                HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,0,14)};
+            guide.SizeChanged+=(sender,e)=>guide.Clip=new RectangleGeometry(new Rect(e.NewSize),8,8);
+            System.Windows.Automation.AutomationProperties.SetName(guide,description);
+            steps.Children.Add(guide);
+        }
+    }
+
+    static Grid PlaywrightSettingsDivider(){
+        var row=new Grid{Margin=new Thickness(0,0,0,8)};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(3,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(2,GridUnitType.Star)});
+        var color=((SolidColorBrush)MorandiTheme.Border).Color;
+        var transparent=Color.FromArgb(0,color.R,color.G,color.B);
+        var brush=new LinearGradientBrush(color,transparent,0);
+        brush.GradientStops.Insert(1,new GradientStop(color,0.7));
+        brush.Freeze();
+        row.Children.Add(new Border{Height=1,CornerRadius=new CornerRadius(0.5),Background=brush});
+        return row;
+    }
+
     StackPanel PlaywrightBrowserChoices(string selected,out RadioButton[] browsers,out TextBlock status){
-        var section=new StackPanel{Margin=new Thickness(0,6,0,10)};
+        var section=new StackPanel{Margin=new Thickness(0,3,0,0)};
         section.Children.Add(T("你想让AI主要使用哪个浏览器？",13,TextBrush));
         var choices=new WrapPanel();
         status=T("Codex 开始新的网页任务时会优先使用所选浏览器。",12,MutedBrush);
@@ -519,18 +672,43 @@ public partial class MainWindow {
                 throw new InvalidOperationException("未选浏览器时，查看变更应弹出必选提示。");
             if(opened==1){
                 SaveBrowserToolView(directory,"11-查看变更前选择浏览器",null,dialog);
-                dialog.Close();
+                var sample=CreatePlaywrightExtensionDialog(false,true);
+                InitializationFlowTests.Descendants<RadioButton>((DependencyObject)sample.Content).First().IsChecked=true;
+                SaveBrowserToolView(directory,"12-填写令牌",null,sample);
+                var firefox=CreatePlaywrightExtensionDialog(false,true);
+                InitializationFlowTests.Descendants<RadioButton>((DependencyObject)firefox.Content).Last().IsChecked=true;
+                var firefoxClose=InitializationFlowTests.Descendants<Button>((DependencyObject)firefox.Content).Single(b=>Equals(b.Content,"关闭"));
+                var firefoxToken=InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)firefox.Content).Single();
+                if(!firefoxClose.IsEnabled||((FrameworkElement)firefoxToken.Parent).Visibility!=Visibility.Collapsed)
+                    throw new InvalidOperationException("Firefox 不应要求扩展令牌。");
                 return;
             }
             browsers[0].IsChecked=true;
-            if(!close.IsEnabled||previewPreferredBrowser.Length!=0)
-                throw new InvalidOperationException("应在点击关闭后保存浏览器选择。");
+            var token=InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)dialog.Content).Single();
+            var verify=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"验证连接"));
+            if(close.IsEnabled||previewPreferredBrowser.Length!=0)
+                throw new InvalidOperationException("Chrome 的令牌通过验证前不能继续。");
+            token.Password="PLAYWRIGHT_MCP_EXTENSION_TOKEN=preview-token";
+            if(close.IsEnabled)throw new InvalidOperationException("仅填写令牌不代表连接已经验证。");
+            VerifyPlaywrightTokenHelp(directory,dialog,token,close);
+            previewPlaywrightVerificationSucceeds=false;
+            try{
+                verify.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                if(close.IsEnabled||previewVerifiedPlaywrightBrowsers.Contains("chrome")||
+                    !InitializationFlowTests.Descendants<TextBlock>((DependencyObject)dialog.Content).Any(t=>t.Text.StartsWith("连接未通过")))
+                    throw new InvalidOperationException("连接验证失败后不应允许继续。");
+            }finally{previewPlaywrightVerificationSucceeds=true;}
+            verify.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            var verifiedStatus=InitializationFlowTests.Descendants<TextBlock>((DependencyObject)dialog.Content).Any(t=>t.Text.Contains("✓ 连接已验证")&&t.Foreground==MorandiTheme.Success);
+            if(!close.IsEnabled||token.Password.Length!=0||!verifiedStatus)
+                throw new InvalidOperationException("验证成功后应显示绿勾、清空输入框并允许继续（关闭："+close.IsEnabled+"，输入为空："+(token.Password.Length==0)+"，绿勾："+verifiedStatus+"）。");
             dialog.ShowActivated=false;
             dialog.WindowStartupLocation=WindowStartupLocation.Manual;
             dialog.Left=-20000;
             dialog.Top=-20000;
             dialog.ContentRendered+=(s,e)=>close.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             if(dialog.ShowDialog()!=true)throw new InvalidOperationException("浏览器选择未保存。");
+            SaveBrowserToolView(directory,"13-令牌验证通过",null,CreatePlaywrightExtensionDialog(false,true));
         };
         try{
             review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
@@ -541,14 +719,67 @@ public partial class MainWindow {
                 throw new InvalidOperationException("保存后应留在模型设置，等待再次点击查看变更。");
             review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             if(wizard!=1||opened!=2)throw new InvalidOperationException("已有浏览器偏好时应直接进入查看变更。");
+            VerifyInstalledPlaywrightNeedsVerification();
         }finally{PresentInitializationDialog=null;}
+    }
+
+    void VerifyInstalledPlaywrightNeedsVerification(){
+        var previous=PresentInitializationDialog;
+        var installation=playwrightInstallation;
+        playwrightInstallation=BrowserToolInstallation.Managed;
+        playwrightCli.IsChecked=false;
+        previewVerifiedPlaywrightBrowsers.Remove("chrome");
+        wizard=0;
+        GoToConfigurationStep(ModelsStep);
+        var review=InitializationFlowTests.Descendants<Button>((DependencyObject)Content).Single(b=>Equals(b.Content,"查看变更"));
+        bool opened=false;
+        try{
+            PresentInitializationDialog=dialog=>{
+                var close=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"关闭"));
+                var help=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"帮助我"));
+                if(dialog.Title!=PlaywrightExtensionTitle||close.IsEnabled||!help.IsEnabled)
+                    throw new InvalidOperationException("旧版 Playwright 缺少验证时应打开浏览器设置。");
+                opened=true;
+                dialog.Close();
+            };
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(!opened||wizard!=0)throw new InvalidOperationException("旧版 Playwright 缺少验证时不应进入查看变更。");
+        }finally{
+            PresentInitializationDialog=previous;
+            playwrightInstallation=installation;
+            playwrightCli.IsChecked=true;
+            previewVerifiedPlaywrightBrowsers.Add("chrome");
+            wizard=1;
+            Navigate("初始化");
+        }
+    }
+
+    void VerifyPlaywrightTokenHelp(string directory,Window settings,PasswordBox token,Button continueButton){
+        var helpButton=InitializationFlowTests.Descendants<Button>((DependencyObject)settings.Content).Single(b=>Equals(b.Content,"帮助我"));
+        var previous=PresentInitializationDialog;
+        bool opened=false;
+        try{
+            PresentInitializationDialog=help=>{
+                var items=InitializationFlowTests.Descendants<Image>((DependencyObject)help.Content).ToArray();
+                var steps=InitializationFlowTests.Descendants<TextBlock>((DependencyObject)help.Content).Select(t=>t.Text).ToArray();
+                if(help.Title!="获取 Playwright 令牌"||items.Length!=2||
+                    ((BitmapSource)items[0].Source).PixelWidth!=391||((BitmapSource)items[1].Source).PixelWidth!=840||
+                    !steps.Any(t=>t.StartsWith("第1步："))||!steps.Any(t=>t.StartsWith("第2步：")))
+                    throw new InvalidOperationException("令牌帮助缺少步骤或截图。");
+                opened=true;
+                SaveBrowserToolView(directory,"14-令牌帮助",null,help);
+            };
+            helpButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(!opened||token.Password!="PLAYWRIGHT_MCP_EXTENSION_TOKEN=preview-token"||continueButton.IsEnabled)
+                throw new InvalidOperationException("打开帮助不应更改令牌填写或验证状态。");
+        }finally{PresentInitializationDialog=previous;}
     }
 
     void VerifyExtensionNext(){
         var dialog=CreatePlaywrightExtensionDialog();
         var buttons=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).ToArray();
         if(!buttons.Select(button=>button.Content as string??System.Windows.Automation.AutomationProperties.GetName(button))
-            .SequenceEqual(new[]{"Chrome 扩展","Edge 扩展","准备 Firefox","下一步"}))
+            .SequenceEqual(new[]{"Chrome 扩展","Edge 扩展","准备 Firefox","帮助我","验证连接","下一步"}))
             throw new InvalidOperationException("扩展弹窗缺少浏览器按钮或下一步。");
         var browsers=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)dialog.Content).ToArray();
         if(!browsers.Select(System.Windows.Automation.AutomationProperties.GetName).SequenceEqual(new[]{"Chrome","Edge","Firefox"})

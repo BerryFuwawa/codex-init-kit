@@ -12,10 +12,27 @@ internal static class NativeTaskRegistration {
         if(actual.DiscretionaryAcl!=null)foreach(System.Security.AccessControl.GenericAce item in actual.DiscretionaryAcl){var ace=item as System.Security.AccessControl.CommonAce;if(ace!=null&&ace.SecurityIdentifier.Equals(identity)&&ace.AceQualifier==System.Security.AccessControl.AceQualifier.AccessAllowed&&(ace.AccessMask&0x1f01ff)==0x1f01ff)allowed=true;}
         if(!allowed)throw new IOException("启动保护任务已写入，但当前用户的管理权限尚未确认；请单独重试启动保护。");
     }
-    internal static void Register(string executable,string sid){
-        object service=null,folder=null,task=null;try{service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));Call(service,"Connect",BindingFlags.InvokeMethod);folder=Call(service,"GetFolder",BindingFlags.InvokeMethod,@"\");task=Call(folder,"RegisterTask",BindingFlags.InvokeMethod,Name,NativeDesktopComponents.TaskXml(executable,sid),6,sid,null,3,Security(sid));GrantUserManagement(task,sid);}
+    internal static void Register(string executable,string sid){RegisterDefinition(Name,NativeDesktopComponents.TaskXml(executable,sid),sid);}
+    internal static void RegisterDefinition(string name,string xml,string sid){
+        object service=null,folder=null,task=null;try{service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));Call(service,"Connect",BindingFlags.InvokeMethod);folder=Call(service,"GetFolder",BindingFlags.InvokeMethod,@"\");task=Call(folder,"RegisterTask",BindingFlags.InvokeMethod,name,xml,6,sid,null,3,Security(sid));GrantUserManagement(task,sid);}
         catch(Exception ex){if(IsAccessDenied(ex))throw new UnauthorizedAccessException("当前启动保护登录任务由管理员保护，需要管理员授权才能更新。",ex);throw new IOException("登录自动维护任务注册失败（0x"+unchecked((uint)ex.GetBaseException().HResult).ToString("X8")+"）："+ex.GetBaseException().Message,ex);}
         finally{Release(task);Release(folder);Release(service);}
+    }
+    internal static bool? TaskEnabled(string name,bool? enabled=null){
+        object service=null,folder=null,task=null;
+        try{
+            service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));
+            Call(service,"Connect",BindingFlags.InvokeMethod);
+            folder=Call(service,"GetFolder",BindingFlags.InvokeMethod,@"\");
+            try{task=Call(folder,"GetTask",BindingFlags.InvokeMethod,name);}
+            catch(Exception ex){
+                var code=unchecked((uint)ex.GetBaseException().HResult);
+                if(code==0x80070002||code==0x8004130F)return null;
+                throw;
+            }
+            if(enabled.HasValue)Call(task,"Enabled",BindingFlags.SetProperty,enabled.Value);
+            return Convert.ToBoolean(Call(task,"Enabled",BindingFlags.GetProperty));
+        }finally{Release(task);Release(folder);Release(service);}
     }
     internal static string Query(){object service=null,folder=null,task=null;try{service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));Call(service,"Connect",BindingFlags.InvokeMethod);folder=Call(service,"GetFolder",BindingFlags.InvokeMethod,@"\");task=Call(folder,"GetTask",BindingFlags.InvokeMethod,Name);return Convert.ToString(Call(task,"Xml",BindingFlags.GetProperty));}catch(Exception ex){throw new IOException("启动保护任务读取失败（0x"+unchecked((uint)ex.GetBaseException().HResult).ToString("X8")+"）："+ex.GetBaseException().Message,ex);}finally{Release(task);Release(folder);Release(service);}}
     internal static ProcessStartInfo ElevationInfo(string self,string sid,string nonce){Guid id;if(!Guid.TryParseExact(nonce,"N",out id))throw new ArgumentException("授权任务标识无效。");new SecurityIdentifier(sid);return new ProcessStartInfo(self,"--register-native-guard "+sid+" "+nonce){UseShellExecute=true,Verb="runas",WindowStyle=ProcessWindowStyle.Hidden};}

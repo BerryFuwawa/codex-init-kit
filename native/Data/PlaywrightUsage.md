@@ -14,6 +14,8 @@
 
 ## 连接已登录的浏览器
 
-需要现有登录状态或用户指定的标签页时，先检查是否已有可复用的 Playwright 会话。有就直接使用。首次接入已安装 Playwright 扩展的 Chrome 时，用 `attach --extension=chrome --init-kit-manual-approval`，请用户在扩展界面授权并选择目标标签页。接入 Edge 时把 `chrome` 换成 `msedge`。连接超时先核对正确的浏览器用户配置、扩展状态和授权页面。
+需要现有登录状态时，先检查是否已有可复用的 Playwright 会话。有就直接使用。需要新连接时，主动用上方入口运行 `attach-auto chrome` 或 `attach-auto msedge`。本机程序会从 Windows 凭据管理器取用对应浏览器的令牌，成功后按返回的会话名继续。令牌只由本机程序取用。
 
-选择授权标签页完成本版的配对。等有可在本机安全传递配对令牌的入口后，再启用令牌自动连接。
+如果提示令牌缺失或连接失败，请用户在 Init Kit 的「Playwright CLI → 浏览器设置」中粘贴令牌并验证连接。不要在对话里索取令牌。用户明确要接管一个已打开的标签页，且当前会话无法使用该标签页时，可用 `attach --extension=chrome --init-kit-manual-approval`（Edge 用 `msedge`），由用户在扩展里授权并选择标签页。
+
+后台模式默认开启，尽量避免浏览器切到前台。用户需要自己授权或明确要求前台操作时，可为当前操作覆盖后台模式。

@@ -335,7 +335,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             var removed=NativeDesktopReconcile.RulesText(applied,disabled,f.P);
             Assert(!removed.Contains(marker)&&removed.Contains(userText)&&removed.Contains("## 优先使用命令行"),"unchecking removed unrelated content or kept guidance");
         });
-        Check("原生任务完整完成协议",()=>{var f=new Fixture();var options=Settings();var result=f.Run(options,true);Assert(result==0&&f.Trace.SequenceEqual(new[]{"detect","capture","desktop","official","guard","official-missing","select:official-standalone","verify:official-standalone","browser","verify:official-standalone"}),String.Join(",",f.Trace));var report=f.Result();Assert((string)report["state"]=="complete"&&f.Log.Any(x=>x.Contains("\"stageId\":\"base\"")),"result and progress");Assert(NativeData.Read(f.P.Config).Contains("generate_memories = true")&&NativeData.Read(f.P.Agents).Contains("按需笔记"),"real isolated generation");});
+        Check("原生任务完整完成协议",()=>{var f=new Fixture();var options=Settings();var result=f.Run(options,true);Assert(result==0&&f.Trace.SequenceEqual(new[]{"detect","capture","desktop","official","guard","official-auto-on","official-missing","select:official-standalone","verify:official-standalone","browser","verify:official-standalone"}),String.Join(",",f.Trace));var report=f.Result();Assert((string)report["state"]=="complete"&&f.Log.Any(x=>x.Contains("\"stageId\":\"base\"")),"result and progress");Assert(NativeData.Read(f.P.Config).Contains("generate_memories = true")&&NativeData.Read(f.P.Agents).Contains("按需笔记"),"real isolated generation");});
         Check("基础个别失败保留配置并继续独立操作",()=>{var f=new Fixture();f.Commands.FailRtk=true;Assert(f.Run(Settings(),true)==2,"partial code");Assert(f.Trace.Contains("official")&&f.Trace.Contains("guard")&&f.Trace.Contains("browser")&&f.Trace.Any(x=>x.StartsWith("select:"))&&!f.Trace.Contains("restore"),"independent steps stopped");Assert(File.Exists(f.P.Config)&&File.Exists(f.P.Agents),"prepared config lost");});
         Check("普通更新失败不暂停依赖功能",()=>{var f=new Fixture();f.Fail="desktop";Assert(f.Run(Settings(),true)==2&&f.Trace.Contains("browser")&&f.Trace.Any(x=>x.StartsWith("select:")),"safe desktop failure continued");});
         Check("等待重启暂停依赖但保留配置",()=>{var f=new Fixture();f.Fail="desktop";f.Safe=false;Assert(f.Run(Settings(),true)==2&&File.Exists(f.P.Config)&&!f.Trace.Contains("guard")&&!f.Trace.Contains("browser")&&!f.Trace.Contains("websocket"),"unsafe dependency gating");});
@@ -350,6 +350,44 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("winget模拟无升级并版本探针权限受限",()=>{var f=new Fixture();f.Commands.Mode="no-upgrade-access";var component=f.Component();component.DesktopUpdate();Assert(component.DesktopSafe&&!f.Commands.Calls.Any(x=>x.Contains("--id"))&&f.Log.Any(x=>x.Contains("跳过升级")),"no update access denied");});
         Check("winget模拟网络失败继续允许修复",()=>{var f=new Fixture();f.Commands.Mode="network";var c=f.Component();bool failed=false;try{c.DesktopUpdate();}catch(IOException){failed=true;}Assert(failed&&c.DesktopSafe&&f.Log.Any(x=>x.Contains("无需担心")),"network safety");});
         Check("winget模拟等待重启阻止修复",()=>{var f=new Fixture();f.Commands.Mode="restart";var c=f.Component();try{c.DesktopUpdate();}catch(IOException){}Assert(!c.DesktopSafe,"restart unsafe");});
+        Check("Playwright 可直接粘贴复制的令牌",()=>{
+            const string sample="sample-extension-token";
+            Assert(PlaywrightCredentials.ParseCopiedToken(sample)==sample
+                &&PlaywrightCredentials.ParseCopiedToken("PLAYWRIGHT_MCP_EXTENSION_TOKEN=\""+sample+"\"\r\n")==sample
+                &&PlaywrightCredentials.ParseCopiedToken("PLAYWRIGHT_MCP_EXTENSION_TOKEN=\r\n")==null
+                &&PlaywrightCredentials.ParseCopiedToken("token\r\nsecond-line")==null,"extension clipboard format");
+        });
+        Check("独立 CLI 自动更新默认启用并保留关闭选项",()=>{
+            var defaults=Core.NormalizeOptions(null);
+            Assert(Core.Value(defaults,"officialCliAutoUpdate","")=="True","automatic updates are not on by default");
+            var settings=new Dictionary<string,object>{{"officialCliAutoUpdate",false}};
+            Assert(Core.Value(Core.NormalizeOptions(settings),"officialCliAutoUpdate","")=="False","explicit opt-out was lost");
+        });
+        Check("初始化可单独停用独立 CLI 自动更新",()=>{
+            var f=new Fixture();var settings=Settings();
+            settings["retryStages"]=OfficialCliAutoUpdate.Operation;settings[OfficialCliAutoUpdate.Option]=false;
+            Assert(f.Run(settings,true)==0&&f.Trace.Contains("official-auto-off")&&!f.Trace.Contains("guard")&&!f.Trace.Contains("official"),"automatic update was tied to manual updates or protection");
+        });
+        Check("后台更新跳过未安装或正在使用的独立 CLI",()=>{
+            var f=new Fixture();var c=f.Component();
+            c.UpdateOfficialCliInBackground(()=>true);
+            Assert(f.Downloads.Calls==0&&!Directory.Exists(c.Standalone),"automatic updates installed an absent package");
+            MakePackage(c.Current,"1.2.2");
+            f.Process.Entries.Add(new ProcessIdentity{Id=72,Name="codex.exe",Path=f.OriginalCli});
+            c.UpdateOfficialCliInBackground(()=>true);
+            Assert(f.Downloads.Calls==0&&f.Process.Requested==0&&c.Package(c.Current)=="1.2.2","running CLI was disturbed");
+        });
+        Check("下载后停用会保留旧版独立 CLI",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            c.UpdateOfficialCliInBackground(()=>f.Downloads.FileCalls==0);
+            Assert(f.Downloads.FileCalls==1&&c.Package(c.Current)=="1.2.2"&&Directory.GetFiles(c.Standalone,".download-*").Length==0,"disabled update replaced the old CLI");
+        });
+        Check("后台成功更新独立 CLI 并保留当前 CLI 选择",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            var unset=new RegistryValueState{Exists=false};f.Registry.Set("CODEX_CLI_PATH",unset);
+            c.UpdateOfficialCliInBackground(()=>true);
+            Assert(c.Package(c.Current)=="1.2.3"&&!f.Registry.Get("CODEX_CLI_PATH").Exists&&!f.Commands.Calls.Any(x=>x.StartsWith("winget")),"automatic update changed native selection or touched the desktop");
+        });
         Check("已安装独立CLI无需联网或保护",()=>{var f=new Fixture();MakePackage(Path.Combine(f.P.Home,"packages","standalone","current"));var c=f.Component();c.OfficialCli(true);Assert(f.Downloads.Calls==0&&!File.Exists(c.StateFile),"prepare installed without guard");});
         Check("隔离Junction创建及解析",()=>{var target=Path.Combine(root,"junction-target");var link=Path.Combine(root,"junction-link");Directory.CreateDirectory(target);File.WriteAllText(Path.Combine(target,"keep.txt"),"keep");NativeJunction.Create(link,target);Assert(String.Equals(NativeJunction.Resolve(link),target,StringComparison.OrdinalIgnoreCase)&&File.ReadAllText(Path.Combine(link,"keep.txt"))=="keep","junction mapping");Directory.Delete(link,false);Assert(File.Exists(Path.Combine(target,"keep.txt")),"junction removal changed target");});
         Check("任务使用同一个EXE且无脚本",()=>{var xml=NativeDesktopComponents.TaskXml(@"C:\工具 & 配置\CodexInitKit.Guard.exe","S-1-5-21-1");var doc=new XmlDocument();doc.LoadXml(xml);Assert(xml.Contains("--native-guard")&&xml.Contains("LeastPrivilege")&&!xml.Contains("powershell")&&!xml.Contains("wscript"),"task action");});
@@ -476,6 +514,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         public System.Net.IPEndPoint RelayTarget;
         public void EnableRelay(System.Net.IPEndPoint target){RelayTarget=target;Step("relay");}
         public void DesktopUpdate(){Step("desktop");}public void OfficialCli(bool onlyIfMissing){Step(onlyIfMissing?"official-missing":"official");}public void Protection(){Step("guard");}public void Browser(){Step("browser");}
+        public void SetOfficialCliAutoUpdate(bool enabled){Step(enabled?"official-auto-on":"official-auto-off");}
         public string Playwright(Action beforeWrite){Step("playwright");return "Playwright CLI 就绪";}
         public string ChromeDevTools(Action beforeWrite){Step("chrome-devtools");return "Chrome DevTools MCP 就绪";}
         public void SelectCli(string mode){Step("select:"+mode);Registry.Set("CODEX_CLI_PATH",new RegistryValueState{Exists=mode!="desktop-native",Kind="String",Value=mode});}

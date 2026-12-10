@@ -12,7 +12,16 @@ internal static class NativeDesktopWorker {
         NativeRuntime.Configure();var p=NativePaths.Current();p.EntryPrefix="--native ";p.Workspace=drive+@":\Codex";var settings=Core.NormalizeOptions(supplied);var services=Services(p,settings,port,log);var options=NativeDesktopWorkflow.Options(settings,port);var components=new NativeDesktopComponents(p,services,settings,port,log);
         try{
             if(operation=="initialize-preflight"){log("@@INIT_PREFLIGHT@@"+Core.Json.Serialize(NativeDesktopWorkflow.Preflight(p,services,options,settings)));return 0;}
-            if(operation=="status"){log("@@STATUS@@"+Core.Json.Serialize(NativeDesktopState.Status(p,services,components,(done,next)=>log("@@READ@@"+Core.Json.Serialize(new{done=done,title=next})))));return 0;}
+            if(operation=="status"){
+                var status=NativeDesktopState.Status(p,services,components,(done,next)=>log("@@READ@@"+Core.Json.Serialize(new{done=done,title=next})));
+                try{
+                    bool enabled;
+                    status["officialCliAutoUpdatePreference"]=new OfficialCliAutoUpdate(Core.Root,Core.Sid).ReadPreference(out enabled);
+                    status["officialCliAutoUpdateEnabled"]=enabled;
+                }catch(Exception ex){log("无法读取官方独立 CLI 自动更新状态："+ex.GetBaseException().Message);}
+                log("@@STATUS@@"+Core.Json.Serialize(status));
+                return 0;
+            }
             if(operation=="initialize"||NativeBrowserTools.IsRemoval(operation)||operation==NativeBrowserTools.InstallFirefoxOperation){
                 using(var mutex=new Mutex(false,"Local\\CodexInitNative-"+Core.Sid)){
                     bool owned=false;
@@ -43,6 +52,7 @@ internal static class NativeDesktopWorker {
             if(operation=="desktop-update"){components.DesktopUpdate();return 0;}
             if(operation=="official-cli-update"||operation=="guard-update"){components.OfficialCli(false);return 0;}
             if(operation=="guard-install"){components.Protection();return 0;}
+            if(operation==OfficialCliAutoUpdate.Operation){components.SetOfficialCliAutoUpdate((bool)settings[OfficialCliAutoUpdate.Option]);return 0;}
             if(operation=="browser-repair"){components.Browser();return 0;}
             if(operation=="browser-check"){return new NativeDesktopBrowser(p,services,log).Check()?0:1;}
             if(operation=="proxy"){var reconcile=new NativeDesktopReconcile(p,services,options);try{var result=reconcile.Run(true);foreach(var step in result.steps)log(step.name+"："+step.message);return result.state=="complete"?AfterProxyWrite(p.Home,log):1;}finally{foreach(var effect in reconcile.Changes)log("【配置生效】"+effect.name+"\n"+effect.Detail);}}
@@ -51,6 +61,26 @@ internal static class NativeDesktopWorker {
         }catch(Exception ex){log("操作未完成："+ex.GetBaseException().Message);if(operation=="initialize")log("@@INIT_RESULT@@"+Core.Json.Serialize(new{state="failed",summary="初始化未完成："+ex.GetBaseException().Message,steps=new object[0]}));return 1;}finally{if(operation!="initialize")foreach(var effect in components.Changes)log("【配置生效】"+effect.name+"\n"+effect.Detail);}
     }
     static void CheckDeleteTree(string path){NativeData.NoLinks(path);foreach(var dir in NativeDirectory.GetDirectories(path,"*"))CheckDeleteTree(dir);}
+    internal static int UpdateOfficialCliInBackground(){
+        var logFile=Path.Combine(Core.Logs,"official-cli-auto-update-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".log");
+        using(var writer=new StreamWriter(logFile,false,new UTF8Encoding(false))){
+            writer.AutoFlush=true;
+            try{
+                var update=new OfficialCliAutoUpdate(Core.Root,Core.Sid);
+                if(!update.Enabled)return 0;
+                var paths=NativePaths.Current();
+                var proxy=ProxyPortSettings.LoadAddress(paths.Home);
+                var network=GitHubNetworkOptions.Load(Core.NetworkSettingsPath);
+                var settings=Core.NormalizeOptions(new Dictionary<string,object>{
+                    {"githubMirrorEnabled",network.githubMirrorEnabled},{"customGithubMirror",network.customGithubMirror},{"proxyHost",proxy.Host}
+                });
+                var port=proxy.Configured?proxy.Port:0;
+                var services=Services(paths,settings,port,writer.WriteLine);
+                new NativeDesktopComponents(paths,services,settings,port,writer.WriteLine).UpdateOfficialCliInBackground(()=>update.Enabled);
+                return 0;
+            }catch(Exception ex){writer.WriteLine("官方独立 CLI 自动更新未完成："+ex.GetBaseException().Message);return 1;}
+        }
+    }
     internal static int Maintain(){var p=NativePaths.Current();var settings=Core.NormalizeOptions(null);Directory.CreateDirectory(Core.Logs);var logFile=Path.Combine(Core.Logs,"native-guard-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+".log");using(var writer=new StreamWriter(logFile,false,new UTF8Encoding(false))){writer.AutoFlush=true;Action<string> log=writer.WriteLine;try{var services=Services(p,settings,0,log);new NativeDesktopComponents(p,services,settings,0,log).AutoMaintain();return 0;}catch(Exception ex){log("登录维护未完成："+ex.Message);return 1;}}}
 }
 internal static class NativeDesktopState {

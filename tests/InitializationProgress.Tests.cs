@@ -4,11 +4,12 @@ public static class InitializationProgressTests {
     static void Require(bool value,string message){if(!value)throw new InvalidDataException(message);}
     public static void Run(){
         var model=new InitializationProgress();var options=new Dictionary<string,object>{{"desktopUpdate",true},{"officialCliUpdate",true},{"browserRepair",true}};model.Reset(options,true);
-        Require(model.Stages.Select(x=>x.Id).SequenceEqual(new[]{"preflight","desktop","base","official","guard","cli","browser"}),"Timeline order differs from actual initialization order");
+        Require(model.Stages.Select(x=>x.Id).SequenceEqual(new[]{"preflight","desktop","base","official","guard",OfficialCliAutoUpdate.Operation,"cli","browser"}),"Timeline order differs from actual initialization order");
         model.Apply(new Dictionary<string,object>{{"stageId","desktop"},{"state","running"},{"detail","等待商店完成"}});Require(model.Value==0&&model.Stages[1].Detail=="等待商店完成","Running stage fabricated completed progress");
-        model.Apply(new Dictionary<string,object>{{"stageId","preflight"},{"state","complete"}});Require(Math.Abs(model.Value-100.0/7)<.01,"Progress did not use actual completed stages");
+        model.Apply(new Dictionary<string,object>{{"stageId","preflight"},{"state","complete"}});Require(Math.Abs(model.Value-100.0/model.Stages.Count)<.01,"Progress did not use actual completed stages");
         model.Finish(new Dictionary<string,object>{{"state","partial"},{"summary","桌面版：未完成"},{"steps",new object[]{new Dictionary<string,object>{{"stageId","desktop"},{"state","incomplete"},{"message","网络连接失败"}},new Dictionary<string,object>{{"stageId","base"},{"state","complete"}}}}});Require(model.Outcome=="partial"&&model.Stages[1].State=="incomplete"&&model.Stages[1].Detail.Contains("网络"),"Final failure was replaced by a success state");
-        options["desktopUpdate"]=false;options["officialCliUpdate"]=false;options["browserRepair"]=false;model.Reset(options,false);Require(model.Stages.Count==3&&model.Value==0&&model.Outcome=="","New run retained old steps or progress");
+        options["desktopUpdate"]=false;options["officialCliUpdate"]=false;options["browserRepair"]=false;model.Reset(options,false);
+        Require(model.Stages.Select(x=>x.Id).SequenceEqual(new[]{"preflight","base",OfficialCliAutoUpdate.Operation,"cli"})&&model.Value==0&&model.Outcome=="","New run retained old steps or progress");
         model.Stopped(1,"未收到后台响应",false);Require(model.Stages.All(x=>x.State=="uncertain"),"Early failure left stages permanently running");model.Reset(options,false);model.Stopped(1,"",true);Require(model.Stages.All(x=>x.State=="skipped"),"Authorization cancellation reported work as complete");
         var element=new FrameworkElement();Motion.Value(element,UIElement.OpacityProperty,.65,120,false);Require(Math.Abs(element.Opacity-.65)<.01&&!element.HasAnimatedProperties,"Reduced-motion path left an animation running");
         var transform=new TranslateTransform();var surface=new System.Windows.Controls.Border{Width=30,Height=30,Background=Brushes.Gray,RenderTransform=transform};

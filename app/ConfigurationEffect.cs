@@ -12,6 +12,7 @@ internal sealed class ConfigurationEffect {
         case "env":e.name="持久代理（.env 与当前用户）";e.activation="官方原生 CLI 启动时读取 .env；桌面 Node 连接在下次普通图标启动时继承当前用户代理及 NODE_USE_ENV_PROXY。现有进程环境不会随保存自动更新，需要重新打开后采用。";e.impact="当前 Windows 用户下其他遵循 HTTP_PROXY、HTTPS_PROXY 的程序也会读取这些设置。原有直连排除项保留；实际 HTTP、Work 与桌面 WebSocket 分别验收。";e.evidence="文件与持久用户设置检查；未验证当前运行实例采用此变更。";break;
         case "cli":e.name="CLI 路径选择";e.activation="下一次桌面启动并创建 CLI 时核对进程实际路径；保存的用户路径还可能受机器级或启动环境覆盖。";e.impact="现有 CLI 进程不会换成另一个程序。需要重新打开桌面时先保存全部对话，并另行确认。";break;
         case "guard":e.name="启动保护";e.activation="登录任务在下次符合条件的用户登录时执行；仅保存程序不代表任务注册成功，具体看阶段结果。";e.impact="不立即启动维护或关闭当前对话；不会令正在运行的 CLI 自动切换。";break;
+        case OfficialCliAutoUpdate.Operation:e.name=OfficialCliAutoUpdate.Label;e.activation=saved=="已启用"?"下次登录 Windows 后开始后台检查。":"后台自动更新已停止安排。";e.impact="仅维护本工具管理的官方独立 CLI。Codex 运行中会推迟更新。";e.evidence="已核对 Windows 任务状态。";break;
         case "desktop":e.name="桌面应用组件";e.activation="下一次打开桌面后使用新组件；是否等待系统重启，以商店和组件检查结果为准。";e.impact="更新替换前需确认退出桌面，会中断所有正在进行的对话。";break;
         case "official":e.name="官方独立 CLI 组件";e.activation="下一次以该入口创建 CLI 进程时采用；单独更新组件不改变所选 CLI 模式。";e.impact="已有进程不热替换；已保留旧入口，当前实例版本未验证。";break;
         case "cua":e.name="电脑操作组件（CUA）";e.activation="新建电脑操作组件进程时读取；是否复用旧组件待验证，真实操作另行验收。";e.impact="替换使用中的组件前需要确认退出，不能仅凭文件完整性宣称当前连接恢复。";break;

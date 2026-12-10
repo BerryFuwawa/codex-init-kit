@@ -23,6 +23,7 @@ internal sealed class InitializationProgress {
         if(Core.RemoteRelaySelected(options))Stages.Add(new InitializationStage("relay","开启远控转发"));
         if(Convert.ToBoolean(options["officialCliUpdate"]))Stages.Add(new InitializationStage("official","更新官方独立 CLI"));
         if(protection)Stages.Add(new InitializationStage("guard","安装启动保护"));
+        Stages.Add(new InitializationStage(OfficialCliAutoUpdate.Operation,OfficialCliAutoUpdate.Label));
         Stages.Add(new InitializationStage("cli","应用所选 CLI"));
         if(Convert.ToBoolean(options["browserRepair"]))Stages.Add(new InitializationStage("browser","浏览器组件检查"));
         if(Core.BrowserToolSelected(options,"playwrightCli"))Stages.Add(new InitializationStage(NativeBrowserTools.PlaywrightStage,"准备 Playwright CLI"));

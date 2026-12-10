@@ -15,6 +15,7 @@ internal interface IDesktopInitializationSteps {
     void DesktopUpdate();
     bool DesktopSafe {get;}
     void OfficialCli(bool onlyIfMissing);
+    void SetOfficialCliAutoUpdate(bool enabled);
     void Protection();
     void SelectCli(string mode);
     void VerifyCli(string mode);
@@ -27,7 +28,7 @@ internal sealed class NativeDesktopWorkflow {
     readonly List<ConfigurationEffect> changes=new List<ConfigurationEffect>();
     readonly NativePaths paths;readonly NativeServices services;readonly Dictionary<string,object> settings;readonly IDesktopInitializationSteps components;readonly Action<string> emit;
     internal NativeDesktopWorkflow(NativePaths p,NativeServices s,Dictionary<string,object> options,IDesktopInitializationSteps c,Action<string> log){paths=p;services=s;settings=Core.NormalizeOptions(options);components=c;emit=log;}
-    internal static bool Handles(string op){return op=="initialize"||op=="initialize-preflight"||op=="status"||op=="proxy"||op=="cua-check"||op=="cua-repair"||op=="init-rollback"||op=="rollback-selected"||op=="rollback-delete-all"||op=="desktop-update"||op=="official-cli-update"||op=="guard-install"||op=="guard-update"||op=="browser-repair"||op=="browser-check"||NativeBrowserTools.IsRemoval(op)||op==NativeBrowserTools.InstallFirefoxOperation;}
+    internal static bool Handles(string op){return op=="initialize"||op=="initialize-preflight"||op=="status"||op=="proxy"||op=="cua-check"||op=="cua-repair"||op=="init-rollback"||op=="rollback-selected"||op=="rollback-delete-all"||op=="desktop-update"||op=="official-cli-update"||op=="guard-install"||op=="guard-update"||op==OfficialCliAutoUpdate.Operation||op=="browser-repair"||op=="browser-check"||NativeBrowserTools.IsRemoval(op)||op==NativeBrowserTools.InstallFirefoxOperation;}
     internal static NativeOptions Options(Dictionary<string,object> source,int port){var s=Core.NormalizeOptions(source);if((bool)s["remoteRelay"] && port==0)throw new ArgumentException("开启远控转发需要先选择代理端口。");return new NativeOptions{Confirm=true,DesktopProfile=true,ChildAutoAssign=(bool)s["childAutoAssign"],Folder=(bool)s["folderManagement"],CredentialManagement=(bool)s["credentialManagement"],Subagents=(bool)s["subagents"],MaxConcurrentSubagents=(long)s["maxConcurrentSubagents"],Cua=(bool)s["cuaRepair"],AntiOverDefense=(bool)s["antiOverDefense"],WorkJournal=(bool)s["workJournal"],CommandLineFirst=(bool)s["commandLineFirst"],OpenSourceReference=(bool)s["openSourceReference"],Memories=(bool)s["memories"],Proxy=port>0,ProxyPort=port,ProxyHost=Core.Value(s,"proxyHost",Core.DefaultProxyHost),ParentModel=(string)s["parentModel"],ParentEffort=(string)s["parentEffort"],ChildModel=(string)s["childModel"],ChildEffort=(string)s["childEffort"],AllowClose=(bool)s["allowCloseRunningApp"],ApprovedProcesses=Core.Value(s,"closeApprovedProcesses","").Split(new[]{','},StringSplitOptions.RemoveEmptyEntries)};}
     internal static object Preflight(NativePaths p,NativeServices s,NativeOptions options=null,Dictionary<string,object> settings=null){OfficialDesktop app=null;try{app=s.Desktop.Discover();}catch(FileNotFoundException){}var running=s.Processes.List(p,app);var reasons=new List<string>();if(options!=null&&app!=null){var retry=settings==null?"":Core.Value(settings,"retryStages","");Func<string,bool> selected=id=>retry.Length==0||retry.Split(',').Contains(id);if(retry.Length>0&&running.Count>0){var updates=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);Action<string,Func<bool>,string> checkUpdate=(name,check,reason)=>{try{if(check())reasons.Add(reason);}catch(Exception ex){s.Log(name+"更新预检未完成："+ex.Message+"；该项将在执行阶段报告结果，其他项目可继续。");}};if(selected("desktop")&&(bool)settings["desktopUpdate"])checkUpdate("桌面版",updates.DesktopUpdateAvailable,"发现桌面更新，需要退出整个 Codex 才能更新应用包；会中断其他对话。");if(selected("official")&&(bool)settings["officialCliUpdate"])checkUpdate("独立 CLI",()=>updates.OfficialUpdateRequired(false),"独立 CLI 需要替换当前入口；退出 Codex 后才能完成更新。");if(selected("guard"))checkUpdate("启动保护",()=>updates.OfficialUpdateRequired(true),"启动保护缺少可用的独立 CLI；需要先退出 Codex 准备组件。");}if(selected("base"))new NativeDesktopReconcile(p,s,options).Configuration();bool checkCua=selected("base")&&options.Cua;
             bool checkBrowser=selected("browser")&&settings!=null&&(bool)settings["browserRepair"];
@@ -38,6 +39,7 @@ internal sealed class NativeDesktopWorkflow {
             if(selected("cli")&&settings!=null&&Core.Value(settings,"cliMode","auto")!="auto"){var c=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);if(c.DetectCli()!=Core.Value(settings,"cliMode","auto"))reasons.Add("CLI 模式需要切换；退出后才能核对新模式。");}}if(options!=null&&settings!=null&&Core.Value(settings,"retryStages","").Length==0&&running.Count>0)reasons.Insert(0,"完整初始化将先关闭 Codex，再检查并准备配置；会中断此桌面实例中的其他对话，请先保存工作。");return new{processes=(reasons.Count>0?running:new List<ProcessIdentity>()).Select(x=>new{Id=x.Id,Started=x.Started,Name=x.Name,Path=x.Path}).ToArray(),runningCount=running.Count,requiresClose=reasons.Count>0,reasons=reasons.ToArray()};}
     internal int Run(NativeOptions options,bool guard,Action proxySaved=null){
         var stages=new List<DesktopStageResult>();if((bool)settings["desktopUpdate"])stages.Add(Stage("desktop","更新桌面版（含原生 CLI）"));stages.Add(Stage("base","检查配置、目录及电脑操作"));if((bool)settings["remoteRelay"])stages.Add(Stage("relay","开启远控转发"));if((bool)settings["officialCliUpdate"])stages.Add(Stage("official","更新官方独立 CLI"));if(guard)stages.Add(Stage("guard","安装启动保护"));stages.Add(Stage("cli","应用所选 CLI"));if((bool)settings["browserRepair"])stages.Add(Stage("browser","浏览器组件检查"));
+        stages.Insert(stages.FindIndex(x=>x.stageId=="cli"),Stage(OfficialCliAutoUpdate.Operation,OfficialCliAutoUpdate.Label));
         if(Core.BrowserToolSelected(settings,"playwrightCli"))stages.Add(Stage(NativeBrowserTools.PlaywrightStage,"准备 Playwright CLI"));
         if(Core.BrowserToolSelected(settings,"chromeDevToolsMcp"))stages.Add(Stage(NativeBrowserTools.ChromeDevToolsStage,"配置 Chrome DevTools MCP"));
         var retry=Core.Value(settings,"retryStages","");
@@ -85,6 +87,11 @@ internal sealed class NativeDesktopWorkflow {
                         break;
                     case "official":components.OfficialCli(false);break;
                     case "guard":RequireSafe();components.Protection();break;
+                    case OfficialCliAutoUpdate.Operation:
+                        var enabled=(bool)settings[OfficialCliAutoUpdate.Option];
+                        components.SetOfficialCliAutoUpdate(enabled);
+                        stage.message=enabled?"已启用 · 登录 Windows 后在后台检查更新":"已停用";
+                        break;
                     case "cli":
                         if(!basePassed)throw new InvalidOperationException("基础初始化未完成，未切换 CLI。");RequireSafe();if(mode=="official-standalone")components.OfficialCli(true);selectionAttempted=true;components.SelectCli(mode);components.VerifyCli(mode);applied=true;break;
                     case "browser":RequireSafe();components.Browser();break;

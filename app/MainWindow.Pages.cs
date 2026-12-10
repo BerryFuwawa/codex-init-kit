@@ -237,6 +237,7 @@ public partial class MainWindow {
                 Pair(p,"Playwright 首选浏览器",PlaywrightBrowsers.FirstOrDefault(item=>item.Key==browser).Value??"尚未选择");
             }
             Pair(p,"保存的 CLI 选择",CliChoiceSummary());
+            Pair(p,OfficialCliAutoUpdate.Label,officialCliAutoUpdate.IsChecked==true?"登录 Windows 后在后台更新":"停用");
             var full=new Expander{Header="查看完整变更摘要",Content=T(InitSummary(),12,MutedBrush),Margin=new Thickness(0,9,0,9)};p.Children.Add(full);p.Children.Add(T("对话、记忆文件和项目文件保留。未管理的自定义规则保留，原文件同时进入备份。",12,MorandiTheme.Accent));
             Pair(p,"本机凭证管理",credentialManagement.IsChecked==true?"写入凭证管理规则":"关闭");
             var apply=initializationDesignPreview?Button("关闭预览",Close,true):Button("确认并开始初始化",async()=>{try{RequireCliChoice();await BeginInitialization();}catch(Exception ex){Error(ex);}},true);
@@ -281,7 +282,42 @@ public partial class MainWindow {
         content.Children.Add(T("更换 CLI 类型请在「初始化 → 功能选择」中选择，再完成初始化。",12,MutedBrush));
         if(mode!="DesktopNative"&&mode!="OfficialStandalone")Row(content,Button("重新检测 CLI",async()=>await Run("status","重新检测 CLI",false),false));
         var updatePanel=Card("组件更新","可分别更新桌面版和独立 CLI。");Row(updatePanel,Button("更新官方独立 CLI",async()=>await Run("official-cli-update","更新官方独立 CLI",true),true),Button("更新桌面版（含原生 CLI）",async()=>await Run("desktop-update","更新桌面版",true),false));
+        Row(updatePanel,OfficialCliAutoUpdateButton());
         var protect=Card("启动保护",Core.Value(status,"protectionInstalled","")=="True"?"已安装 · 登录时自动检查与维护":"未安装，或尚未读取状态");Row(protect,Button("安装 / 修复保护",async()=>await Run("guard-install","安装启动保护",true),true),Button("诊断助手",async()=>{repairTab=0;Navigate("连接与修复");await Run("doctor","诊断助手",false);},false),Button("卸载启动保护",async()=>await Run("guard-uninstall","卸载启动保护",true),false));
+    }
+    bool? officialCliAutoUpdateEnabled;
+    bool officialCliAutoUpdateEdited;
+    void ApplyOfficialCliAutoUpdateStatus(Dictionary<string,object> current){
+        object enabled;
+        officialCliAutoUpdateEnabled=current.TryGetValue("officialCliAutoUpdateEnabled",out enabled)&&enabled is bool?(bool?)enabled:null;
+        object preference;
+        if(!officialCliAutoUpdateEdited&&current.TryGetValue("officialCliAutoUpdatePreference",out preference)&&preference is bool)
+            officialCliAutoUpdate.IsChecked=(bool)preference;
+    }
+    void SetOfficialCliAutoUpdateState(bool enabled){
+        officialCliAutoUpdateEnabled=enabled;
+        officialCliAutoUpdateEdited=false;
+        officialCliAutoUpdate.IsChecked=enabled;
+    }
+    Button OfficialCliAutoUpdateButton(){
+        var state=officialCliAutoUpdateEnabled;
+        var label=OfficialCliAutoUpdate.Label+"："+(state.HasValue?(state.Value?"已启用":"已停用"):"状态待检查");
+        var button=Button(label,async()=>{
+            if(busy||!officialCliAutoUpdateEnabled.HasValue)return;
+            var enable=!officialCliAutoUpdateEnabled.Value;
+            if(preview)SetOfficialCliAutoUpdateState(enable);
+            else await Run(OfficialCliAutoUpdate.Operation,enable?"启用"+OfficialCliAutoUpdate.Label:"停用"+OfficialCliAutoUpdate.Label,false,
+                new Dictionary<string,object>{{OfficialCliAutoUpdate.Option,enable}});
+            if(page=="CLI 管理")Navigate(page);
+        },false);
+        button.Name="OfficialCliAutoUpdateToggle";
+        button.IsEnabled=state.HasValue&&!busy;
+        if(state.HasValue){
+            button.Background=state.Value?MorandiTheme.SuccessAction:MorandiTheme.Danger;
+            button.Foreground=Brushes.White;
+            button.ToolTip=state.Value?"点击停用后台自动更新。":"点击启用后台自动更新。";
+        }
+        return button;
     }
     Window DialogWindow(string title,double width){
         var shadowSpace=new Thickness(24,24,24,32);
@@ -291,11 +327,11 @@ public partial class MainWindow {
         LimitDialog(dialog);dialog.Resources.MergedDictionaries.Add(Resources);if(IsVisible)dialog.Owner=this;
         Motion.Dialog(dialog,preview);return dialog;
     }
-    Window CreateMessageDialog(string title,string message,out TextBlock messageText,out WrapPanel actions,UIElement afterMessage=null){
+    Window CreateMessageDialog(string title,string message,out TextBlock messageText,out WrapPanel actions,UIElement afterMessage=null,double maxBodyHeight=380){
         var area=AvailableDialogArea();var dialog=DialogWindow(title,540);
         var panel=new Grid{Margin=new Thickness(20)};panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});panel.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});var heading=T(title,20,TextBrush);panel.Children.Add(heading);
         messageText=T(message,13,MutedBrush);
-        var body=new SmoothScrollViewer{Content=messageText,MaxHeight=Math.Max(70,Math.Min(380,area.Height-180)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(body,1);panel.Children.Add(body);
+        var body=new SmoothScrollViewer{Content=messageText,MaxHeight=Math.Max(70,Math.Min(maxBodyHeight,area.Height-180)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(body,1);panel.Children.Add(body);
         if(afterMessage!=null){
             var section=new StackPanel();
             body.Content=section;

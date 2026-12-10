@@ -39,6 +39,8 @@ internal sealed class NativeBrowserTools {
     string Npm{get{return Path.Combine(NodeDirectory,"node_modules","npm","bin","npm-cli.js");}}
     string BrowserCache{get{return Path.Combine(root,"playwright-browsers");}}
     string PlaywrightLauncher{get{return Path.Combine(root,"playwright-launcher.cjs");}}
+    string PlaywrightPairScript{get{return Path.Combine(root,"playwright-pair.cjs");}}
+    string PlaywrightConnectHelper{get{return Path.Combine(root,"CodexInitKit.PlaywrightConnect.exe");}}
     string PlaywrightBrowserPreferencePath{get{return Path.Combine(root,BrowserPreferenceFile);}}
 
     internal string PlaywrightPreferredBrowser(){
@@ -49,6 +51,50 @@ internal sealed class NativeBrowserTools {
     internal void SavePlaywrightPreferredBrowser(string value){
         if(value!="chrome"&&value!="msedge"&&value!="firefox")throw new ArgumentException("请选择 Chrome、Edge 或 Firefox。");
         NativeData.Write(PlaywrightBrowserPreferencePath,value+"\n");
+    }
+
+    internal int VerifyPlaywrightConnection(string browser,string token){
+        if(!PlaywrightCredentials.IsToken(token))return 2;
+        var entry=InstallPackage(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
+        PreparePairScript();
+        return WithPairingProcess(entry,browser,token,"init-kit-verify-"+Guid.NewGuid().ToString("N"),true);
+    }
+
+    void PreparePairScript(){
+        var expected=NativeData.Resource("PlaywrightPair.cjs");
+        if(!File.Exists(PlaywrightPairScript)||NativeData.Read(PlaywrightPairScript)!=expected)
+            NativeData.Write(PlaywrightPairScript,expected);
+    }
+
+    int WithPairingProcess(string entry,string browser,string token,string session,bool verification){
+        var info=new System.Diagnostics.ProcessStartInfo(Node,String.Join(" ",new[]{
+            PlaywrightPairScript,entry,browser,session,verification?"verify":"connect"
+        }.Select(NativeData.Quoted))){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        var env=info.EnvironmentVariables;
+        foreach(var key in new[]{"DEBUG","PWDEBUG","NODE_DEBUG","NODE_OPTIONS","PLAYWRIGHT_MCP_RESUME_SESSION","PLAYWRIGHT_MCP_SESSION_NAME"})
+            env.Remove(key);
+        env["PLAYWRIGHT_MCP_EXTENSION_TOKEN"]=token;
+        if(String.IsNullOrEmpty(env["PLAYWRIGHT_MCP_BACKGROUND"]))env["PLAYWRIGHT_MCP_BACKGROUND"]="1";
+        using(var process=System.Diagnostics.Process.Start(info)){
+            env.Remove("PLAYWRIGHT_MCP_EXTENSION_TOKEN");
+            var stdout=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+            var stderr=process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            if(!process.WaitForExit(30000)){process.Kill();return 1;}
+            return stdout.Wait(3000)&&stderr.Wait(3000)&&process.ExitCode==0?0:1;
+        }
+    }
+
+    internal static int ConnectWithStoredToken(string browser){
+        if(!PlaywrightCredentials.UsesExtension(browser))return 2;
+        try{
+            var token=PlaywrightCredentials.ReadVerified(browser);
+            if(token==null)return 2;
+            var tools=new NativeBrowserTools(NativePaths.Current(),null,null);
+            var entry=tools.PackageEntry(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
+            return tools.WithPairingProcess(entry,browser,token,browser,false);
+        }catch(Exception){return 1;}
     }
 
     internal BrowserToolInstallation PlaywrightInstallation(){
@@ -81,7 +127,8 @@ internal sealed class NativeBrowserTools {
     internal bool PlaywrightRulesNeedUpdate(){
         return PlaywrightInstallation()==BrowserToolInstallation.Managed
             &&(NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
-                ||!NativeData.Read(PlaywrightLauncher).Contains(PlaywrightManualApproval));
+                ||!File.Exists(PlaywrightConnectHelper)||!File.Exists(PlaywrightPairScript)
+                ||!NativeData.Read(PlaywrightLauncher).Contains("attach-auto"));
     }
 
     bool OwnChromeCommand(string command){
@@ -97,6 +144,10 @@ internal sealed class NativeBrowserTools {
         if(skill!=null&&!skill.Contains(SkillMarker))throw new IOException("已有同名 Playwright 技能。请检查该技能后重试，本工具保留了原文件。");
         var entry=InstallPackage(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
         RunNode("Playwright CLI 版本检查",new[]{entry,"--version"},DownloadEnvironment(),20000);
+        PreparePairScript();
+        var helperBytes=File.ReadAllBytes(paths.Self??Core.Exe);
+        if(!File.Exists(PlaywrightConnectHelper)||!File.ReadAllBytes(PlaywrightConnectHelper).SequenceEqual(helperBytes))
+            NativeData.WriteBytes(PlaywrightConnectHelper,helperBytes);
         var launcher="const path = require('node:path');\n"+
             "const fs = require('node:fs');\n"+
             "let preferred;\n"+
@@ -108,6 +159,19 @@ internal sealed class NativeBrowserTools {
             "}\n"+
             "if (process.argv.length === 3 && process.argv[2] === 'browser-preference') {\n"+
             "  console.log(preferred || 'unset');\n"+
+            "  return;\n"+
+            "}\n"+
+            "process.env.PLAYWRIGHT_MCP_BACKGROUND ||= '1';\n"+
+            "if (process.argv[2] === 'attach-auto') {\n"+
+            "  const browser = process.argv[3] || preferred;\n"+
+            "  if (process.argv.length > 4 || !['chrome', 'msedge'].includes(browser)) {\n"+
+            "    console.error('请选择 Chrome 或 Edge。'); process.exitCode = 2; return;\n"+
+            "  }\n"+
+            "  const helper = path.join(__dirname, 'CodexInitKit.PlaywrightConnect.exe');\n"+
+            "  const result = require('node:child_process').spawnSync(helper, ['--playwright-auto-connect', browser], { windowsHide: true, stdio: 'ignore' });\n"+
+            "  process.exitCode = result.status === 0 ? 0 : result.status === 2 ? 2 : 1;\n"+
+            "  if (!process.exitCode) console.log('Playwright 已连接。使用 --session=' + browser + ' 继续操作。');\n"+
+            "  else console.error(process.exitCode === 2 ? '尚未保存令牌。请在 Init Kit 的浏览器设置里完成验证。' : '自动连接未通过。请在 Init Kit 重新验证连接。');\n"+
             "  return;\n"+
             "}\n"+
             "process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(__dirname, 'playwright-browsers');\n"+
@@ -211,7 +275,7 @@ internal sealed class NativeBrowserTools {
             services.Log("未找到 Init Kit 管理的 Playwright CLI。");
             return;
         }
-        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,BrowserCache,PlaywrightBrowserPreferencePath});
+        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,PlaywrightPairScript,PlaywrightConnectHelper,BrowserCache,PlaywrightBrowserPreferencePath});
         RemoveAssets(assets,()=>{
             BackupRemoval(paths.PlaywrightSkill);
             File.Delete(paths.PlaywrightSkill);

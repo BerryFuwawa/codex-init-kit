@@ -15,6 +15,7 @@ internal static class MorandiTheme {
     internal static readonly Brush Canvas=Solid("#192738"),Text=Solid("#EAEFF2"),Muted=Solid("#B4C1CD"),Accent=Solid("#B6C9D9"),Dark=Text,OnPrimary=Solid("#1D3042");
     internal static readonly Brush Panel=Solid("#26384B"),Primary=Solid("#ADC3D6"),Rail=Solid("#203044"),Border=Solid("#43576A"),Input=Solid("#1F2F40"),Locked=Solid("#344759"),Selection=Solid("#3D546A"),Disabled=Solid("#374453"),Danger=Solid("#8D625F"),Warning=Solid("#D7BFA1");
     internal static readonly Brush Group=Solid("#2E4154"),Success=Solid("#AAC3B3");
+    internal static readonly Brush SuccessAction=Solid("#3F6655");
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
     internal static void StyleWindow(Window window){
         window.UseLayoutRounding=true;window.SnapsToDevicePixels=true;window.FontFamily=new FontFamily("Microsoft YaHei UI");System.Windows.Media.TextOptions.SetTextFormattingMode(window,TextFormattingMode.Display);

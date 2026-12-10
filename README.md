@@ -4,7 +4,7 @@ Codex Init Kit 是一个 Windows 中文桌面工具，用向导配置 OpenAI Cod
 
 **[下载 CodexInitKit.exe](https://github.com/BerryFuwawa/codex-init-kit/releases/latest/download/CodexInitKit.exe)** · [Windows 使用手册](docs/Desktop.md) · [版本与更新记录](https://github.com/BerryFuwawa/codex-init-kit/releases)
 
-Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.2 更新说明](docs/Release-2.4.2.md)
+Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.3 更新说明](docs/Release-2.4.3.md)
 
 ![Codex Init Kit 中文界面与功能总览](assets/readme-banner.png)
 
@@ -27,6 +27,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.2 更新说
 | **Codex 连不上 Chrome 或无法读取网页** | 打开「连接与修复 → 浏览器」，检查组件并按需修复。重新打开 Codex 后，用页面提供的测试指令读取网页标题。[Chrome 连接排查](docs/BrowserConnection.md) |
 | **Codex 桌面版打不开，或提示「无法加载组织设置」** | 从「连接与修复 → 桌面启动」检查组件。需要改用官方独立 CLI 时，从「初始化 → 功能选择」选定并完成初始化。[桌面启动排查](docs/DesktopStartupRecovery.md) |
 | **找不到 Codex CLI 或路径不对** | 在「CLI 管理」检查已保存的类型和路径。要更换 CLI 类型，请完成初始化。[CLI 管理说明](docs/Desktop.md#浏览器cli-与初始化顺序) |
+| **想让官方独立 CLI 自动更新** | 在「CLI 管理 → 组件更新」启用「官方独立 CLI 自动更新」。初始化时默认勾选，登录 Windows 后会在后台检查更新。[CLI 更新说明](docs/Desktop.md#浏览器cli-与初始化顺序) |
 | **电脑操作（CUA）组件缺失，或反复显示正在准备** | 打开「连接与修复 → 电脑操作」，检查缺失的组件，并按需补齐。[组件检查入口](docs/Desktop.md#遇到问题先选哪项) |
 | **Codex 提示配置已弃用或无法识别** | 在「连接与修复 → 配置检查」查看具体警告，按提示处理。[配置兼容检查](docs/ConfigCompatibility.md) |
 | **下载慢或工具更新失败** | 在「更新与下载」开启 GitHub 镜像重试，或从发布页手动下载。[下载设置](docs/GitHubMirrors.md) |
@@ -41,7 +42,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.2 更新说
 
 ## 按需添加浏览器工具
 
-- **Playwright CLI** 适合让 Codex 点击、填表和读取网页。启用后可选择 Chrome、Edge 或 Firefox 作为首选浏览器。Chrome 和 Edge 可安装扩展来操作已打开的标签页，专用 Firefox 在你确认后下载。
+- **Playwright CLI** 适合让 Codex 点击、填表和读取网页，默认在后台运行。选择 Chrome 或 Edge 后，可按「帮助我」里的图示复制扩展令牌，粘贴并验证连接。令牌保存在 Windows 凭据管理器，供 Codex 以后连接时使用。Firefox 无需令牌，专用版在你确认后下载。
 - **Chrome DevTools MCP** 适合查看 Chrome 网页报错、网络请求和加载性能。
 
 两项都可以在「初始化 → 功能选择」中单独勾选。已安装的工具会自动识别，支持单独卸载。[浏览器工具说明](docs/Settings.md#浏览器工具)
@@ -69,7 +70,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.2 更新说
 
 ![浏览器组件检查与网页读取验收](assets/screenshots/v2.4.1/browser.png)
 
-![为 Playwright 选择首选浏览器](assets/screenshots/v2.4.2/playwright-browser-choice.png)
+![为 Playwright 选择浏览器和验证连接](assets/screenshots/v2.4.3/playwright-browser-setup.png)
 
 ![检查 CLI 和维护组件](assets/screenshots/v2.4.1/cli.png)
 
