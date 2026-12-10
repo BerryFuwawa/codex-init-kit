@@ -181,6 +181,7 @@ public partial class MainWindow {
                 network.Children.Add(proxyHost);
                 network.Children.Add(new Border{Height=1,Background=MorandiTheme.Border,Margin=new Thickness(0,14,0,8)});
                 Row(network,remoteRelay,UninstallRelayButton());
+                network.Children.Add(T(RemoteRelayPurpose,12,MutedBrush));
                 network.Children.Add(T("开启转发需要管理员授权。服务会随 Windows 启动，退出本工具后继续运行。",12,MutedBrush));
                 network.Children.Add(new Expander{Header="哪些连接会使用这个代理？",Content=T("支持代理环境变量的应用会在重新打开后采用新地址。开启转发还会修改系统 hosts，让通过系统解析访问 chatgpt.com 的程序使用这个代理。已安装的服务可在这里卸载。",12,MutedBrush)});
                 WizardActions(Button("返回概览",()=>Navigate("概览"),false),Button("下一步：功能选择",()=>{Port();GoToConfigurationStep(FeaturesStep);},true));
@@ -207,7 +208,18 @@ public partial class MainWindow {
                     Button("上一步",()=>GoToConfigurationStep(folderManagement.IsChecked==true?WorkspaceStep:FeaturesStep),false),
                     Button("查看变更",()=>{
                         if(FocusInvalidSubagentConcurrency())return;
-                        try{if(folderManagement.IsChecked==true&&drive.SelectedItem==null){GoToConfigurationStep(WorkspaceStep);drive.Focus();return;}Port();Drive();RequireCliChoice();Options();wizard=1;Navigate("初始化");}catch(Exception ex){Error(ex);}
+                        try{
+                            if(folderManagement.IsChecked==true&&drive.SelectedItem==null){GoToConfigurationStep(WorkspaceStep);drive.Focus();return;}
+                            Port();Drive();RequireCliChoice();
+                            ReadBrowserToolInstallations();
+                            Options();
+                            if(PlaywrightNeedsBrowserChoice()){
+                                PresentResultDialog(CreatePlaywrightExtensionDialog(false,true));
+                                return;
+                            }
+                            wizard=1;
+                            Navigate("初始化");
+                        }catch(Exception ex){Error(ex);}
                     },true));
             }
             if(configurationTab==WorkspaceStep){
@@ -220,6 +232,10 @@ public partial class MainWindow {
             var p=Card("配置确认","核对本次设置。开始修改前，工具会先备份。");AddChangeSummary(p);Pair(p,"工作目录",WorkspaceDirectoryLabel());Pair(p,"代理",ProxySummary());Pair(p,"远控转发",RelaySummary());Pair(p,ParentModelLabel,ModelSettingLabel(parentModel.SelectedItem,parentEffort.SelectedItem));Pair(p,"子代理",subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:ModelSettingLabel(childModel.SelectedItem,childEffort.SelectedItem)):"关闭");
             if(subagents.IsChecked==true)Pair(p,MaxConcurrentSubagentsLabel,lastMaxConcurrentSubagents.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Pair(p,"浏览器工具",BrowserToolsSelection());
+            if(PlaywrightEnabledForReview()){
+                var browser=ReadPlaywrightBrowserChoice();
+                Pair(p,"Playwright 首选浏览器",PlaywrightBrowsers.FirstOrDefault(item=>item.Key==browser).Value??"尚未选择");
+            }
             Pair(p,"保存的 CLI 选择",CliChoiceSummary());
             var full=new Expander{Header="查看完整变更摘要",Content=T(InitSummary(),12,MutedBrush),Margin=new Thickness(0,9,0,9)};p.Children.Add(full);p.Children.Add(T("对话、记忆文件和项目文件保留。未管理的自定义规则保留，原文件同时进入备份。",12,MorandiTheme.Accent));
             Pair(p,"本机凭证管理",credentialManagement.IsChecked==true?"写入凭证管理规则":"关闭");
@@ -275,11 +291,17 @@ public partial class MainWindow {
         LimitDialog(dialog);dialog.Resources.MergedDictionaries.Add(Resources);if(IsVisible)dialog.Owner=this;
         Motion.Dialog(dialog,preview);return dialog;
     }
-    Window CreateMessageDialog(string title,string message,out TextBlock messageText,out WrapPanel actions){
+    Window CreateMessageDialog(string title,string message,out TextBlock messageText,out WrapPanel actions,UIElement afterMessage=null){
         var area=AvailableDialogArea();var dialog=DialogWindow(title,540);
         var panel=new Grid{Margin=new Thickness(20)};panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});panel.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});var heading=T(title,20,TextBrush);panel.Children.Add(heading);
         messageText=T(message,13,MutedBrush);
         var body=new SmoothScrollViewer{Content=messageText,MaxHeight=Math.Max(70,Math.Min(380,area.Height-180)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(body,1);panel.Children.Add(body);
+        if(afterMessage!=null){
+            var section=new StackPanel();
+            body.Content=section;
+            section.Children.Add(messageText);
+            section.Children.Add(afterMessage);
+        }
         actions=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0)};
         Grid.SetRow(actions,2);panel.Children.Add(actions);dialog.Content=Surface(panel);return dialog;
     }

@@ -6,7 +6,7 @@ public partial class MainWindow {
     readonly Dictionary<string,OperationRecord> operationRecords=new Dictionary<string,OperationRecord>();
     readonly StackPanel wizardActions=new StackPanel();
     LogViewport githubViewport;
-    static readonly string[] BusyActionPrefixes=new[]{"开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查电脑操作组件","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","仅重试","重新执行初始化","启动 Codex"};
+    static readonly string[] BusyActionPrefixes=new[]{"开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查电脑操作组件","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","清除日志","仅重试","重新执行初始化","启动 Codex"};
     void UpdateBusyControls(){
         bool locked=busy&&activeOperation=="initialize";
         foreach(var control in new Control[]{drive,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,desktopUpdate,guard,cliNative,cliStandalone,parentModel,parentEffort,githubMirrors})control.IsEnabled=!locked;
@@ -40,6 +40,57 @@ public partial class MainWindow {
     void DisplayOperationLog(){var record=VisibleRecord();if(record==null){logViewport.SetText(showRawLog?rawLogText:chineseLogText);return;}if(record!=viewedLogRecord){RememberReading();viewedLogRecord=record;showRawLog=record.ShowRaw;record.LoadText();logViewport.SetText(showRawLog?record.Raw:record.Chinese);logViewport.Load(record.Reading);}else{record.LoadText();logViewport.SetText(showRawLog?record.Raw:record.Chinese);}}
     List<OperationRecord> LogHistory(){var records=preview?new List<OperationRecord>():OperationRecord.History(Core.Logs);foreach(var record in records)if(!operationRecords.ContainsKey(record.rawPath))operationRecords[record.rawPath]=record;return operationRecords.Values.OrderByDescending(x=>DateTime.Parse(x.started)).ToList();}
     void AddLogHistory(StackPanel panel){var records=LogHistory();if(records.Count==0)return;var picker=new ComboBox{ItemsSource=records,Style=(Style)Resources["KitCombo"],HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,0,0,10),ToolTip="按时间选择操作。历史记录只读，不自动重新执行。"};picker.SelectedItem=VisibleRecord();picker.SelectionChanged+=(s,e)=>{RememberReading();selectedLogRecord=picker.SelectedItem as OperationRecord;Navigate("日志");};panel.Children.Add(picker);}
+    static string[] LogFilesToClear(string directory){
+        if(directory==null)return new string[0];
+        CodexKit.Native.NativeData.NoLinks(directory);
+        return Directory.EnumerateFiles(directory).Where(path=>
+            path.EndsWith(".log",StringComparison.OrdinalIgnoreCase)||
+            path.EndsWith(".operation.json",StringComparison.OrdinalIgnoreCase)).ToArray();
+    }
+
+    void RequestClearLogs(){
+        if(busy)return;
+        try{
+            var directory=preview?null:Core.Logs;
+            var files=LogFilesToClear(directory);
+            if(files.Length==0&&operationRecords.Count==0&&String.IsNullOrEmpty(rawLogText)){
+                banner.Text="暂无可清除的日志。";
+                return;
+            }
+            if(Confirm("清除日志","清除 Init Kit 的操作记录、原始日志和中文日志。此操作无法撤销。")&&!busy)
+                ClearLogHistory(directory,files);
+        }catch(Exception ex){
+            banner.Text="清除日志未完成："+DesktopLocalization.ExceptionText(ex);
+        }
+    }
+
+    void ClearLogHistory(string directory,string[] files){
+        // Older installations use operation history to infer their saved relay preference.
+        if(directory!=null&&files.Length>0)RelayPreference.PreserveBeforeClearingLogs(Path.GetDirectoryName(directory));
+        var failures=new List<string>();
+        foreach(var path in files){
+            try{File.Delete(path);}
+            catch(Exception ex){
+                if(!(ex is IOException||ex is UnauthorizedAccessException))throw;
+                failures.Add(Path.GetFileName(path)+"："+DesktopLocalization.ExceptionText(ex));
+            }
+        }
+        foreach(var path in operationRecords.Keys.Where(path=>directory==null||!File.Exists(path)).ToArray())
+            operationRecords.Remove(path);
+        if(activeRecord!=null&&!operationRecords.ContainsKey(activeRecord.rawPath))activeRecord=null;
+        if(initializationRecord!=null&&!operationRecords.ContainsKey(initializationRecord.rawPath))initializationRecord=null;
+        if(selectedLogRecord!=null&&!operationRecords.ContainsKey(selectedLogRecord.rawPath))selectedLogRecord=null;
+        viewedLogRecord=null;
+        if(directory==null||!File.Exists(lastLog)){
+            lastLog=operationTitle="";
+            rawLogText=rawDiagnosticText=chineseLogText="";
+            localizedLines.Clear();
+            showRawLog=logInputComplete=renderedComplete=false;
+            logViewport.Reset();
+        }
+        Navigate("日志");
+        banner.Text=failures.Count==0?"已清除日志。":"有 "+failures.Count+" 个文件未能清除。"+failures[0];
+    }
     string FeedbackText(){var record=VisibleRecord();return "Codex Init Kit "+(record==null?OperationRecord.BuildVersion:record.version)+"\n操作："+(record==null?operationTitle:record.title)+"\n时间："+(record==null?"未记录":record.started)+"\n结果："+(record==null?"未记录":record.StateLabel)+"\n摘要："+(record==null||String.IsNullOrWhiteSpace(record.summary)?"未提供":record.summary)+"\n\n"+LogToCopy();}
     void RecoverInitializationResult(int code,string error,bool cancelled){initializationProgress.Stopped(code,error,cancelled);if(!cancelled){if(code!=0)foreach(var stage in initializationProgress.Stages.Where(x=>x.State=="running")){stage.State="uncertain";stage.Detail="未收到此步骤的完成结果；重试前会先检查。";}incompleteInitializationStages=initializationProgress.Stages.Where(x=>x.State=="incomplete"||x.State=="uncertain").Select(x=>x.Id).ToArray();if(code!=0&&incompleteInitializationStages.Length==0)incompleteInitializationStages=new[]{"preflight"};}else incompleteInitializationStages=new string[0];}
     string SavedValue(string key){return Core.Value(status,key,status==null?"正在读取…":"未设置");}

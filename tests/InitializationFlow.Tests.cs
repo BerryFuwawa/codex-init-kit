@@ -235,7 +235,7 @@ public static class InitializationFlowTests {
             Assert(Descendants<Button>(features).Count(button=>Equals(button.Content,"卸载")&&button.IsEnabled)==2,"Missing installed tool removal controls");
             Assert(!Descendants<CheckBox>(features).Any(check=>Equals(check.Content,"Playwright CLI")||Equals(check.Content,"Chrome DevTools MCP")),"Installed options kept their checkboxes");
             options=(Dictionary<string,object>)Call(window,"Options");
-            Assert(!(bool)options["playwrightCli"]&&!(bool)options["chromeDevToolsMcp"],"Already installed tools remained selected");
+            Assert((bool)options["playwrightCli"]&&!(bool)options["chromeDevToolsMcp"],"Only the previously enabled Playwright rules should update");
             tools.UninstallPlaywright();
             Navigate(window,"初始化");window.UpdateLayout();
             features=(StackPanel)((Border)content.Children[0]).Child;

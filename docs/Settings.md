@@ -71,7 +71,7 @@
 
 在「初始化 → 功能选择」勾选需要的工具。两项默认关闭。
 
-- **Playwright CLI** 可以点击、填表和读取网页。扩展是可选的。点 Edge 或 Chrome 会打开对应浏览器的扩展安装页。点 Firefox 并确认后，才会下载 Playwright 专用 Firefox。已安装 Playwright CLI 时，可随时从它右侧的「浏览器设置」打开这组选项。
+- **Playwright CLI** 可以点击、填表和读取网页。首次启用时，在查看变更前选择 Chrome、Edge 或 Firefox 作为首选浏览器，后续会沿用。Chrome 和 Edge 可安装扩展并授权操作已有标签页。专用 Firefox 在安装 Playwright CLI 后按需下载。已安装时，可从右侧的「浏览器设置」更改选择。
 - **Chrome DevTools MCP** 使用本机已安装的 Chrome，用于查看网页报错、网络请求和加载性能。
 
 已安装的项目会显示「已安装」，重新初始化会跳过。可以从该项右侧单独卸载，已安装的日常浏览器会保留。

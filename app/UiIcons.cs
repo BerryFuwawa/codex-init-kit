@@ -77,7 +77,7 @@ internal static class UiIcons {
         if(key.Contains("下一步")||key.Contains("查看变更"))return Forward;
         if(key.Contains("切换"))return Switch;
         if(key.Contains("复制"))return Copy;
-        if(key.Contains("删除")||key.Contains("卸载")||key.Contains("清理"))return Bin;
+        if(key.Contains("删除")||key.Contains("卸载")||key.Contains("清理")||key=="清除日志")return Bin;
         if(key.Contains("打开")&&(key.Contains("目录")||key.Contains("文件夹")))return Folder;
         if(key.Contains("发布页"))return External;
         if(key.Contains("刷新")||key.Contains("重试")||key.Contains("重新"))return Refresh;

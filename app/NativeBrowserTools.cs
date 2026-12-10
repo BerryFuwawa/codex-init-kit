@@ -19,6 +19,8 @@ internal sealed class NativeBrowserTools {
     const string PlaywrightBin="playwright-cli.js",ChromeBin=@"out\Default\gen\src\bin\chrome-devtools-mcp.js";
     const string NodeArchive="node-v"+NodeVersion+"-win-x64";
     const string SkillMarker="<!-- Managed by Codex Init Kit -->";
+    const string PlaywrightManualApproval="--init-kit-manual-approval";
+    const string BrowserPreferenceFile="playwright-preferred-browser";
     const string NoFirefoxShortcut="pref(\"browser.privacySegmentation.createdShortcut\", true);";
     readonly NativePaths paths;
     readonly NativeServices services;
@@ -37,6 +39,17 @@ internal sealed class NativeBrowserTools {
     string Npm{get{return Path.Combine(NodeDirectory,"node_modules","npm","bin","npm-cli.js");}}
     string BrowserCache{get{return Path.Combine(root,"playwright-browsers");}}
     string PlaywrightLauncher{get{return Path.Combine(root,"playwright-launcher.cjs");}}
+    string PlaywrightBrowserPreferencePath{get{return Path.Combine(root,BrowserPreferenceFile);}}
+
+    internal string PlaywrightPreferredBrowser(){
+        var value=File.Exists(PlaywrightBrowserPreferencePath)?NativeData.Read(PlaywrightBrowserPreferencePath).Trim():"";
+        return value=="chrome"||value=="msedge"||value=="firefox"?value:"";
+    }
+
+    internal void SavePlaywrightPreferredBrowser(string value){
+        if(value!="chrome"&&value!="msedge"&&value!="firefox")throw new ArgumentException("请选择 Chrome、Edge 或 Firefox。");
+        NativeData.Write(PlaywrightBrowserPreferencePath,value+"\n");
+    }
 
     internal BrowserToolInstallation PlaywrightInstallation(){
         if(OwnPlaywrightSkill()&&File.Exists(Node)&&File.Exists(PlaywrightLauncher)
@@ -65,32 +78,58 @@ internal sealed class NativeBrowserTools {
         return File.Exists(paths.PlaywrightSkill)&&NativeData.Read(paths.PlaywrightSkill).Contains(SkillMarker);
     }
 
+    internal bool PlaywrightRulesNeedUpdate(){
+        return PlaywrightInstallation()==BrowserToolInstallation.Managed
+            &&(NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
+                ||!NativeData.Read(PlaywrightLauncher).Contains(PlaywrightManualApproval));
+    }
+
     bool OwnChromeCommand(string command){
         return !String.IsNullOrWhiteSpace(command)&&Path.IsPathRooted(command)
             &&Path.GetFileName(command).Equals("node.exe",StringComparison.OrdinalIgnoreCase)&&NativeData.Inside(command,root);
     }
 
     internal string InstallPlaywright(Action beforeWrite){
-        if(PlaywrightInstallation()!=BrowserToolInstallation.None)return "Playwright CLI 已安装，跳过。";
+        var existing=PlaywrightInstallation();
+        if(existing==BrowserToolInstallation.External)return "Playwright CLI 由其他方式安装，保留现有设置。";
+        if(existing==BrowserToolInstallation.Managed&&!PlaywrightRulesNeedUpdate())return "Playwright CLI 已安装，浏览器使用规则已是最新。";
+        var skill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
+        if(skill!=null&&!skill.Contains(SkillMarker))throw new IOException("已有同名 Playwright 技能。请检查该技能后重试，本工具保留了原文件。");
         var entry=InstallPackage(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
-        var defaultBrowser=FindInstalledBrowser("Chrome")!=null?"chrome":FindInstalledBrowser("Edge")!=null?"msedge":"firefox";
+        RunNode("Playwright CLI 版本检查",new[]{entry,"--version"},DownloadEnvironment(),20000);
         var launcher="const path = require('node:path');\n"+
+            "const fs = require('node:fs');\n"+
+            "let preferred;\n"+
+            "try {\n"+
+            "  const saved = fs.readFileSync(path.join(__dirname, '"+BrowserPreferenceFile+"'), 'utf8').trim();\n"+
+            "  if (['chrome', 'firefox', 'msedge'].includes(saved)) preferred = saved;\n"+
+            "} catch (error) {\n"+
+            "  if (error.code !== 'ENOENT') throw error;\n"+
+            "}\n"+
+            "if (process.argv.length === 3 && process.argv[2] === 'browser-preference') {\n"+
+            "  console.log(preferred || 'unset');\n"+
+            "  return;\n"+
+            "}\n"+
             "process.env.PLAYWRIGHT_BROWSERS_PATH = path.join(__dirname, 'playwright-browsers');\n"+
-            "process.env.PLAYWRIGHT_MCP_BROWSER ||= "+NativeData.Json.Serialize(defaultBrowser)+";\n"+
+            "process.env.PLAYWRIGHT_MCP_BROWSER ||= preferred || 'chrome';\n"+
+            "const approval = process.argv.indexOf('"+PlaywrightManualApproval+"', 2);\n"+
+            "if (approval >= 0) {\n"+
+            "  process.argv.splice(approval, 1);\n"+
+            "  delete process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN;\n"+
+            "}\n"+
             "require("+NativeData.Json.Serialize(entry)+");\n";
+        var expected=PlaywrightSkill();
+        var currentSkill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
+        if(currentSkill!=skill)throw new IOException("操作期间 Playwright 技能发生变化，已保留现有修改，请重试。");
+        if(skill!=expected)beforeWrite();
         if(!File.Exists(PlaywrightLauncher)||NativeData.Read(PlaywrightLauncher)!=launcher)
             NativeData.Write(PlaywrightLauncher,launcher);
-        var environment=DownloadEnvironment();
-        RunNode("Playwright CLI 版本检查",new[]{PlaywrightLauncher,"--version"},environment,20000);
-        var skill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
-        if(skill!=null&&!skill.Contains(SkillMarker))return "Playwright CLI 已准备，保留已有同名技能。";
-        var expected=PlaywrightSkill();
         if(skill!=expected){
-            beforeWrite();
             NativeData.Write(paths.PlaywrightSkill,expected);
             IntegrationChanged=true;
         }
-        return "Playwright CLI "+PlaywrightVersion+" 已准备。可直接使用已安装的 Chrome、Edge，也可选下载专用 Firefox。";
+        return existing==BrowserToolInstallation.Managed?"已更新 Playwright CLI 的浏览器使用规则。"
+            :"Playwright CLI "+PlaywrightVersion+" 和浏览器使用规则已准备。";
     }
 
     IEnumerable<string> PlaywrightFirefoxFolders(){
@@ -172,7 +211,7 @@ internal sealed class NativeBrowserTools {
             services.Log("未找到 Init Kit 管理的 Playwright CLI。");
             return;
         }
-        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,BrowserCache});
+        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,BrowserCache,PlaywrightBrowserPreferencePath});
         RemoveAssets(assets,()=>{
             BackupRemoval(paths.PlaywrightSkill);
             File.Delete(paths.PlaywrightSkill);
@@ -307,15 +346,11 @@ internal sealed class NativeBrowserTools {
 
     string PlaywrightSkill(){
         return "---\nname: init-kit-playwright-cli\n"+
-            "description: Use Playwright CLI to open and operate web pages, click controls, fill forms, and read results in Chrome, Edge, or Firefox.\n"+
+            "description: Prefer Playwright CLI with the user's selected browser for web tasks. Reuse tabs, read only what the task needs, and connect to existing Chrome or Edge tabs with the Playwright extension.\n"+
             "---\n\n"+SkillMarker+"\n\n"+
-            "Run Playwright CLI from PowerShell by using this command followed by the Playwright CLI arguments:\n\n"+
+            "在 PowerShell 中使用以下入口，后接 Playwright CLI 参数。需要核对当前版本的命令和选项时用 `--help`。\n\n"+
             "    & '"+Node.Replace("'","''")+"' '"+PlaywrightLauncher.Replace("'","''")+"'\n\n"+
-            "Run with --help to discover commands. Use an isolated browser session by default. "+
-            "Use open --browser=chrome or open --browser=msedge for the installed browser channels. "+
-            "To use Firefox, first confirm the optional download under Browser Setup in Codex Init Kit, then run open --browser=firefox. "+
-            "Use attach --extension=chrome or attach --extension=msedge when the user wants to operate existing tabs and has installed the Playwright extension. "+
-            "Read the page snapshot before selecting elements, and close only sessions opened for the current task.\n";
+            NativeData.Resource("PlaywrightUsage.md");
     }
 
     internal static string FindInstalledBrowser(string browser){

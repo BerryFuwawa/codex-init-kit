@@ -76,6 +76,8 @@ internal static partial class NativeDesktopTests {
                 var relay=(CheckBox)UiGet(w,"remoteRelay");
                 var save=(CheckBox)UiGet(w,"proxyEnabled");
                 Assert(relay.Parent!=null && relay.IsEnabled && relay.IsChecked==true,"Relay should be selected by default");
+                Assert(InitializationFlowTests.Descendants<TextBlock>(w.Content as DependencyObject)
+                    .Any(x=>x.Text==MainWindow.RemoteRelayPurpose&&x.Text.Contains("Dot")),"Relay purpose missing");
                 relay.ApplyTemplate();
                 var icon=relay.Template.FindName("CheckIcon",relay) as System.Windows.Shapes.Path;
                 Assert(icon!=null && icon.Data!=null && icon.Visibility==Visibility.Visible,"Relay vector icon missing");
@@ -115,6 +117,36 @@ internal static partial class NativeDesktopTests {
         });
         Check("初始化日志与后续操作独立",()=>{var w=TestWindow();try{string one=Path.Combine(root,"history-one.log"),two=Path.Combine(root,"history-two.log");System.IO.File.WriteAllText(one,"初始化专属日志\n");System.IO.File.WriteAllText(two,"连接检查专属日志\n");UiCall(w,"BeginRecord","one","初始化",one,true);UiSet(w,"lastLog",one);UiCall(w,"ReadLog");UiCall(w,"FinishRecord","complete","初始化完成");UiCall(w,"BeginRecord","two","连接检查",two,false);UiSet(w,"lastLog",two);UiCall(w,"ReadLog");UiSet(w,"wizard",2);UiCall(w,"Navigate","初始化");Assert(((TextBox)UiGet(w,"log")).Text.Contains("初始化专属日志")&&!((TextBox)UiGet(w,"log")).Text.Contains("连接检查专属日志"),"initialization lost log");UiCall(w,"Navigate","日志");Assert(((TextBox)UiGet(w,"log")).Text.Contains("连接检查专属日志"),"latest log missing");var picker=InitializationFlowTests.Descendants<ComboBox>((DependencyObject)w.Content).Single();picker.SelectedItem=picker.Items.Cast<OperationRecord>().Single(x=>x.id=="one");Assert(((TextBox)UiGet(w,"log")).Text.Contains("初始化专属日志")&&((string)UiCall(w,"FeedbackText")).Contains("初始化"),"history selection or feedback lost");}finally{w.Close();}});
         Check("操作记录持久化且旧日志仍可查看",()=>{var folder=Path.Combine(root,"operation-history");Directory.CreateDirectory(folder);var path=Path.Combine(folder,"operation.log");System.IO.File.WriteAllText(path,"raw fixture");var record=OperationRecord.Create("fixture","隔离测试",path);record.state="partial";record.Save();System.IO.File.WriteAllText(Path.Combine(folder,"legacy.log"),"legacy");var history=OperationRecord.History(folder);Assert(history.Count==2&&history.Single(x=>x.id=="fixture").state=="partial"&&history.Any(x=>x.title.StartsWith("历史日志")),"record compatibility");Assert(!System.IO.File.ReadAllText(Path.ChangeExtension(path,"operation.json")).Contains("proxyHost"),"options leaked to metadata");});
+        Check("清除日志移除历史和当前内容，并保留初始化选项",()=>{
+            var local=Path.Combine(root,"clear-logs");
+            var logs=Path.Combine(local,"Logs");
+            Directory.CreateDirectory(logs);
+            var path=Path.Combine(logs,"operation.log");
+            var options=Path.Combine(logs,"worker-options.json");
+            var translated=DesktopLocalization.ChineseLogPath(path);
+            File.WriteAllText(path,"raw log fixture");
+            File.WriteAllText(translated,"中文日志");
+            File.WriteAllText(options,"{}");
+            var record=OperationRecord.Create("fixture","初始化",path);
+            record.state="complete";
+            record.Save();
+            var w=TestWindow();
+            try{
+                UiCall(w,"BeginRecord","fixture","初始化",path,true);
+                UiSet(w,"lastLog",path);
+                UiCall(w,"ReadLog");
+                UiCall(w,"Navigate","日志");
+                var clear=InitializationFlowTests.Descendants<Button>((DependencyObject)w.Content).Single(x=>Equals(x.Content,"清除日志"));
+                Assert(Object.ReferenceEquals(clear.Background,MorandiTheme.Danger),"Clear logs button lost its red action style");
+                var files=(string[])typeof(MainWindow).GetMethod("LogFilesToClear",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,new object[]{logs});
+                Assert(files.Length==3&&!files.Contains(options),"Clear logs included unrelated files");
+                UiCall(w,"ClearLogHistory",logs,files);
+                Assert(File.Exists(options)&&!File.Exists(path)&&!File.Exists(translated)&&OperationRecord.History(logs).Count==0,"Log files or worker options had the wrong result");
+                Assert(!RelayPreference.Load(local,false),"Clearing legacy logs changed the restored relay selection");
+                Assert(UiGet(w,"activeRecord")==null&&UiGet(w,"initializationRecord")==null&&((TextBox)UiGet(w,"log")).Text.Length==0
+                    &&!InitializationFlowTests.Descendants<ComboBox>((DependencyObject)w.Content).Any(),"Cleared logs remained in the view");
+            }finally{w.Close();}
+        });
         Check("缺少最终摘要仍能重试未确认步骤",()=>{var w=TestWindow();try{var p=(InitializationProgress)UiGet(w,"initializationProgress");p.Reset(Settings(),true);p.Apply(new Dictionary<string,object>{{"stageId","preflight"},{"state","complete"}});p.Apply(new Dictionary<string,object>{{"stageId","desktop"},{"state","complete"}});p.Apply(new Dictionary<string,object>{{"stageId","base"},{"state","running"}});UiCall(w,"RecoverInitializationResult",1,"模拟后台中断",false);var retry=(string[])UiGet(w,"incompleteInitializationStages");Assert(retry.Contains("base")&&!retry.Contains("desktop")&&p.Stages.Single(x=>x.Id=="base").State=="uncertain","retry recovery missing");}finally{w.Close();}});
         Check("运行中的旧CLI缓存被保护",()=>{var f=new Fixture();var old=Path.Combine(f.P.Home,"packages","standalone","releases","old");MakePackage(old);f.Process.Entries.Add(new ProcessIdentity{Id=33,Started=700,Name="codex",Path=Path.Combine(old,"bin","codex.exe")});var entry=NativeDesktopState.Entries(f.P,f.Services).Single(x=>(string)x["path"]==old);Assert((bool)entry["protected"]&&((string)entry["detail"]).Contains("运行中"),"running CLI removable");});
         Check("缺失实际文件的初始化备份不可恢复",()=>{var f=new Fixture();var session=NativeSession.Create(f.P,f.Registry,true);NativeFile.Delete(Path.Combine(session.root,"Backups","config.toml"));var entry=NativeDesktopState.Entries(f.P,f.Services).Single(x=>(string)x["path"]==session.root);Assert(!(bool)entry["available"],"incomplete backup available");});

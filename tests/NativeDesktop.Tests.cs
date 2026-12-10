@@ -234,7 +234,8 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("准备完成不冒充测试浏览器连接",()=>{var f=new Fixture();Assert(f.Run(Settings(),false)==0,"workflow");var result=Core.Json.Serialize(f.Result());Assert(result.Contains("可在对话里测试连接")&&!result.Contains("启动准备"),"missing acceptance boundary");});
         Check("浏览器工具默认跳过，单项失败可独立重试",()=>{
             var f=new Fixture();var options=Settings();
-            Assert(f.Run(options,false)==0&&!f.Trace.Contains("playwright")&&!f.Trace.Contains("chrome-devtools"),"default browser tools");
+            Assert(f.Run(options,false)==0&&!f.Trace.Contains("playwright")&&!f.Trace.Contains("chrome-devtools")
+                &&!File.Exists(f.P.PlaywrightSkill),"default browser tools");
             options["playwrightCli"]=true;options["chromeDevToolsMcp"]=true;
             f.Trace.Clear();f.Fail="playwright";
             Assert(f.Run(options,false)==2&&f.Trace.Contains("playwright")&&f.Trace.Contains("chrome-devtools"),"browser tool failure stopped the other");
@@ -259,13 +260,51 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             var commands=new CommandsFake{P=paths};
             var tools=new NativeBrowserTools(paths,new NativeServices{Commands=commands},null);
             int changes=0;
+            commands.FailPlaywright=true;
+            bool failed=false;
+            try{tools.InstallPlaywright(()=>changes++);}catch(IOException){failed=true;}
+            Assert(failed&&changes==0&&!File.Exists(paths.PlaywrightSkill),"failed Playwright check wrote the skill");
+            commands.FailPlaywright=false;
+            commands.Calls.Clear();
             tools.InstallPlaywright(()=>changes++);
             Assert(changes==1&&commands.Calls.Count==1&&commands.Calls[0].EndsWith("--version"),"Playwright installation attempted a browser download");
             Assert(tools.PlaywrightInstallation()==BrowserToolInstallation.Managed&&!tools.PlaywrightFirefoxDownloaded(),"missing Firefox blocked installed status");
+            var skill=NativeData.Read(paths.PlaywrightSkill);
+            Assert(skill.Contains("默认使用 Playwright CLI 和首选浏览器")&&skill.Contains("精确读取，精简返回")
+                &&skill.Contains("browser-preference")
+                &&skill.Contains("attach --extension=chrome --init-kit-manual-approval"),"missing Playwright workflow");
+            Assert(!tools.PlaywrightRulesNeedUpdate(),"new install reported outdated skill");
+            tools.InstallPlaywright(()=>changes++);
+            Assert(changes==1&&commands.Calls.Count==1,"current install reapplied the rule");
             tools.PreparePlaywrightFirefox();
             Assert(commands.Calls.Count==2&&commands.Calls[1].EndsWith("install-browser firefox")&&tools.PlaywrightFirefoxReady(),"Firefox did not prepare the private browser and shortcut preference");
             tools.PreparePlaywrightFirefox();
             Assert(commands.Calls.Count==2&&!Core.NeedsAdmin(NativeBrowserTools.InstallFirefoxOperation),"Firefox was redownloaded or requested elevation");
+        });
+        Check("Playwright 只更新本工具已启用的技能",()=>{
+            var paths=BrowserToolsFiles(Path.Combine(root,"playwright-rules-update"),false);
+            var commands=new CommandsFake{P=paths};
+            var tools=new NativeBrowserTools(paths,new NativeServices{Commands=commands},null);
+            Assert(tools.PlaywrightRulesNeedUpdate(),"legacy managed skill not detected");
+            int changes=0;
+            tools.InstallPlaywright(()=>changes++);
+            Assert(changes==1&&!tools.PlaywrightRulesNeedUpdate(),"managed skill not updated");
+            Assert(tools.PlaywrightPreferredBrowser()=="","no preference should require an explicit choice");
+            tools.SavePlaywrightPreferredBrowser("firefox");
+            Assert(new NativeBrowserTools(paths,new NativeServices(),null).PlaywrightPreferredBrowser()=="firefox","Firefox preference not inherited");
+            tools.SavePlaywrightPreferredBrowser("msedge");
+            Assert(tools.PlaywrightPreferredBrowser()=="msedge"&&commands.Calls.Count==1,"selecting a browser performed setup work");
+            tools.UninstallPlaywright();
+            Assert(!File.Exists(paths.PlaywrightSkill)&&!tools.PlaywrightRulesNeedUpdate()&&tools.PlaywrightPreferredBrowser()=="","uninstalled skill or preference was retained");
+            tools.SavePlaywrightPreferredBrowser("chrome");
+            Assert(tools.PlaywrightPreferredBrowser()=="chrome"&&!File.Exists(paths.PlaywrightSkill),"pre-initialization browser preference activated the skill");
+            var external=Path.Combine(paths.Home,"external");
+            paths.SearchPath=external;
+            NativeData.Write(Path.Combine(external,"playwright-cli.cmd"),"fixture");
+            NativeData.Write(Path.Combine(external,@"node_modules\@playwright\cli\playwright-cli.js"),"fixture");
+            Assert(tools.PlaywrightInstallation()==BrowserToolInstallation.External,"external installation not detected");
+            tools.InstallPlaywright(()=>changes++);
+            Assert(changes==1&&!File.Exists(paths.PlaywrightSkill)&&!tools.PlaywrightRulesNeedUpdate(),"external install received managed rules");
         });
         Check("Chrome DevTools 卸载保留其他内联及自定义 MCP 配置",()=>{
             const string inline="mcp_servers = { chrome-devtools.command = 'external', other = {command = 'other'}, chrome-devtools.args = ['mcp'] } # keep\r\n";
@@ -406,9 +445,11 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
     sealed class ProcessFake:INativeProcesses {internal List<ProcessIdentity> Entries=new List<ProcessIdentity>();internal int Requested;public List<ProcessIdentity> List(NativePaths p,OfficialDesktop app){return Entries.ToList();}public List<ProcessIdentity> RuntimeUsers(NativePaths p,OfficialDesktop app){return List(p,app);}public void Terminate(ProcessIdentity p){Requested++;Entries.RemoveAll(x=>x.Key==p.Key);}public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop app,IEnumerable<ProcessIdentity> tracked,int ms){return Entries.ToList();}}
     sealed class DownloadsFake:INativeDownloads {internal int Calls,TextCalls,FileCalls;internal bool Online,BadDigest;public string Text(string url,Func<string,bool> validate){Calls++;TextCalls++;if(!Online)throw new IOException("offline fixture");var value="{\"tag_name\":\"rust-v1.2.3\",\"assets\":[{\"name\":\"codex-package-x86_64-pc-windows-msvc.tar.gz\",\"digest\":\"sha256:"+NativeCua.HashBytes(Encoding.UTF8.GetBytes("archive-fixture"))+"\"}]}";if(!validate(value))throw new IOException("invalid fixture");return value;}public void File(string url,string target,Action<string> validate){Calls++;FileCalls++;if(!Online)throw new IOException("offline fixture");NativeFile.WriteAllText(target,BadDigest?"bad":"archive-fixture",new UTF8Encoding(false));validate(target);}}
     sealed class CommandsFake:INativeCommands {
-        internal List<string> Calls=new List<string>();internal NativePaths P;internal bool FailRtk;internal string Mode="",TaskFile;
+        internal List<string> Calls=new List<string>();internal NativePaths P;internal bool FailRtk,FailPlaywright;internal string Mode="",TaskFile;
         public NativeCommandResult Run(string file,string[] args,Dictionary<string,string> env,int timeout){Calls.Add(Path.GetFileName(file)+" "+String.Join(" ",args));
-            if(file.EndsWith("node.exe",StringComparison.OrdinalIgnoreCase)&&args[0].EndsWith("playwright-launcher.cjs",StringComparison.OrdinalIgnoreCase)){
+            if(file.EndsWith("node.exe",StringComparison.OrdinalIgnoreCase)&&(args[0].EndsWith("playwright-launcher.cjs",StringComparison.OrdinalIgnoreCase)
+                ||args[0].EndsWith("playwright-cli.js",StringComparison.OrdinalIgnoreCase))){
+                if(FailPlaywright)return new NativeCommandResult{ExitCode=1,Error="Playwright 版本检查失败"};
                 if(args.Skip(1).SequenceEqual(new[]{"install-browser","firefox"}))WriteFirefoxFixture(env["PLAYWRIGHT_BROWSERS_PATH"]);
                 return new NativeCommandResult{Output="0.1.25"};
             }

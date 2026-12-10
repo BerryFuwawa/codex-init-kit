@@ -10,6 +10,7 @@ public partial class MainWindow {
     readonly ActivityIndicator operationActivity=new ActivityIndicator{Width=15,Height=15,Margin=new Thickness(0,0,7,0)};
     Dictionary<string,object> modelNetworkReport;
     const string UninstallRelayLabel="卸载远控转发服务";
+    internal const string RemoteRelayPurpose="用于从手机、其他电脑或 Dot 远程操作这台电脑上的 Codex。开启后，相关远控连接会使用当前选择的代理。";
     string relayPreferenceRoot;
     Func<RelayStatus> readRelayStatus=RemoteRelayService.ReadStatus;
     RelayStatus relayStatus=new RelayStatus();
@@ -49,6 +50,7 @@ public partial class MainWindow {
         proxy.Children.Add(T("代理会保存到 Codex 和当前 Windows 用户。请保存工作并重新打开 Codex，让新连接使用这个地址。",12,MutedBrush));
         var remote=Card("远控转发","开启时直接使用上方当前选中的代理 IP 和端口。");
         RefreshRelayChoice();
+        remote.Children.Add(T(RemoteRelayPurpose,12,MutedBrush));
         Pair(remote,"转发状态",relayStatus.Text);
         remote.Children.Add(T("开启需要管理员授权。Windows 服务随系统启动，退出工具后继续运行。使用系统 hosts 解析 chatgpt.com 的程序都会连到本机 127.0.0.2:443。转发开启期间，保存新代理并完成授权后，新连接使用新地址。",12,MutedBrush));
         if(relayStatus.CanEnable)

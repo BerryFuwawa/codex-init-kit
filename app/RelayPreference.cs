@@ -28,5 +28,9 @@ internal sealed class RelayPreference {
         return !history.Any(op=>(op.title=="初始化" && (op.state=="complete" || op.state=="partial")) ||
             (op.state=="complete" && (op.title=="开启远控转发" || op.title=="关闭远控转发" || op.title=="卸载远控转发服务")));
     }
+
+    internal static void PreserveBeforeClearingLogs(string root){
+        if(!File.Exists(PathFor(root))&&!Load(root,false))Save(root,false,false);
+    }
 }
 }

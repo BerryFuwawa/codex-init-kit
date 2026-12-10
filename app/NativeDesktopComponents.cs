@@ -164,7 +164,7 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
     public string Playwright(Action beforeWrite){
         var tool=new NativeBrowserTools(paths,services,NativeDesktopWorkflow.Options(settings,port).ProxyUrl);
         var result=tool.InstallPlaywright(beforeWrite);
-        if(tool.IntegrationChanged)ConfigurationEffect.Record(changes,"playwright","已添加 Playwright CLI 技能。");
+        if(tool.IntegrationChanged)ConfigurationEffect.Record(changes,"playwright","已应用 Playwright CLI 的浏览器使用规则。");
         return result;
     }
     public string ChromeDevTools(Action beforeWrite){

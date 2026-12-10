@@ -14,13 +14,20 @@ public partial class MainWindow {
     const string PlaywrightDescription="微软官方开源工具，为 Codex 提供网页操作工具，可点击、填表和读取结果。";
     const string ChromeDevToolsDescription="Google Chrome 团队官方开源工具。为 Codex 提供 Chrome 调试工具，可查看网页报错、网络请求和加载性能。";
     const string PlaywrightExtensionStore="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm";
-    const string PlaywrightExtensionTitle="设置 Playwright 浏览器（可选）";
+    const string PlaywrightExtensionTitle="设置 Playwright 浏览器";
     const string FirefoxDownloadTitle="下载 Playwright 专用 Firefox";
+    static readonly KeyValuePair<string,string>[] PlaywrightBrowsers={
+        new KeyValuePair<string,string>("chrome","Chrome"),
+        new KeyValuePair<string,string>("msedge","Edge"),
+        new KeyValuePair<string,string>("firefox","Firefox")
+    };
     readonly CheckBox playwrightCli=new CheckBox(),chromeDevToolsMcp=new CheckBox();
     BrowserToolInstallation playwrightInstallation,chromeInstallation;
+    bool playwrightRulesPending;
     internal Func<NativeBrowserTools> InspectBrowserTools;
     bool browserToolsPreview;
     bool previewFirefoxReady;
+    string previewPreferredBrowser="";
 
     void ConfigureFeatureHints(){
         foreach(var choice in new[]{playwrightCli,chromeDevToolsMcp}){
@@ -72,6 +79,8 @@ public partial class MainWindow {
         if(preview&&InspectBrowserTools==null)return;
         var tools=BrowserToolInspector();
         playwrightInstallation=ReadInstallation(tools.PlaywrightInstallation,"Playwright CLI");
+        playwrightRulesPending=playwrightInstallation==BrowserToolInstallation.Managed
+            &&tools.PlaywrightRulesNeedUpdate();
         chromeInstallation=ReadInstallation(tools.ChromeInstallation,"Chrome DevTools MCP");
     }
 
@@ -148,7 +157,7 @@ public partial class MainWindow {
             :"移除 Init Kit 安装的 Chrome DevTools MCP 组件和 Codex 配置。Chrome 和其他 MCP 服务会保留。";
         if(browserToolsPreview){
             if(Confirm(title,impact)){
-                if(playwright){playwrightInstallation=BrowserToolInstallation.None;previewFirefoxReady=false;}
+                if(playwright){playwrightInstallation=BrowserToolInstallation.None;previewFirefoxReady=false;previewPreferredBrowser="";}
                 else chromeInstallation=BrowserToolInstallation.None;
                 banner.Text=title+" · 预览完成";
             }
@@ -176,11 +185,24 @@ public partial class MainWindow {
     string BrowserToolsSelection(){
         var selected=new List<string>();
         foreach(var tool in new[]{new{Choice=playwrightCli,Installation=playwrightInstallation},new{Choice=chromeDevToolsMcp,Installation=chromeInstallation}}){
-            if(tool.Installation!=BrowserToolInstallation.None)selected.Add(tool.Choice.Content+"（已安装）");
+            if(tool.Choice==playwrightCli&&playwrightRulesPending)selected.Add("Playwright CLI（更新使用规则）");
+            else if(tool.Installation!=BrowserToolInstallation.None)selected.Add(tool.Choice.Content+"（已安装）");
             else if(tool.Choice.IsChecked==true)selected.Add(Convert.ToString(tool.Choice.Content));
         }
         var labels=String.Join("、",selected);
         return labels.Length>0?labels:"跳过";
+    }
+
+    bool PlaywrightEnabledForReview(){
+        return playwrightCli.IsChecked==true||playwrightInstallation==BrowserToolInstallation.Managed;
+    }
+
+    bool PlaywrightNeedsBrowserChoice(){
+        return PlaywrightEnabledForReview()&&ReadPlaywrightBrowserChoice().Length==0;
+    }
+
+    string ReadPlaywrightBrowserChoice(){
+        return preview&&InspectBrowserTools==null?previewPreferredBrowser:BrowserToolInspector().PlaywrightPreferredBrowser();
     }
 
     void ResetBrowserToolPreviewStages(){
@@ -232,19 +254,34 @@ public partial class MainWindow {
         if(chromeDevToolsMcp.IsChecked==true)chromeInstallation=BrowserToolInstallation.Managed;
     }
 
-    Window CreatePlaywrightExtensionDialog(bool duringInitialization=true){
+    Window CreatePlaywrightExtensionDialog(bool duringInitialization=true,bool requiredForReview=false){
         TextBlock note;
         WrapPanel actions;
-        var dialog=CreateMessageDialog(PlaywrightExtensionTitle,"Edge 和 Chrome 可通过扩展操作已打开的网页。需要独立使用 Firefox 时，可以下载 Playwright 专用版本。",out note,out actions);
+        var saved=ReadPlaywrightBrowserChoice();
+        RadioButton[] browsers;
+        TextBlock preferenceStatus;
+        var preference=PlaywrightBrowserChoices(saved,out browsers,out preferenceStatus);
+        var setup=new WrapPanel{Margin=new Thickness(0,0,0,12)};
+        var browserSettings=new StackPanel();
+        browserSettings.Children.Add(setup);
+        browserSettings.Children.Add(preference);
+        var canPrepareFirefox=duringInitialization||playwrightInstallation==BrowserToolInstallation.Managed;
+        var setupHint="Chrome 和 Edge 可安装扩展来操作已打开的网页。"+
+            (canPrepareFirefox?"使用 Firefox 需要先下载 Playwright 专用版。":"可以先选择 Firefox，完成初始化后再下载专用版。");
+        var dialog=CreateMessageDialog(PlaywrightExtensionTitle,setupHint,out note,out actions,browserSettings);
         bool downloading=false;
         dialog.Closing+=(s,e)=>e.Cancel=downloading;
-        foreach(var browser in new[]{"Edge","Chrome"}){
-            var button=Button(browser,()=>OpenPlaywrightExtensionStore(browser,note),false);
-            button.Tag=UiIcons.For("浏览器");
-            button.MinWidth=86;
-            actions.Children.Add(button);
+        dialog.PreviewKeyDown+=(s,e)=>{
+            if(e.Key!=System.Windows.Input.Key.Escape)return;
+            e.Handled=true;
+            if(!downloading)Motion.Close(dialog,false,preview);
+        };
+        foreach(var browser in new[]{"Chrome","Edge"}){
+            var button=Button(browser+" 扩展",()=>OpenPlaywrightExtensionStore(browser,note),false);
+            StylePlaywrightBrowserButton(button,browser+" 扩展");
+            setup.Children.Add(button);
         }
-        var firefox=Button("Firefox",async()=>{
+        var firefox=Button("准备 Firefox",async()=>{
             if(downloading)return;
             var tools=BrowserToolInspector();
             bool alreadyDownloaded=preview?previewFirefoxReady:tools.PlaywrightFirefoxDownloaded();
@@ -256,6 +293,8 @@ public partial class MainWindow {
             if(!alreadyDownloaded&&CreateFirefoxDownloadConfirmation(dialog).ShowDialog()!=true)return;
             downloading=true;
             actions.IsEnabled=false;
+            setup.IsEnabled=false;
+            preference.IsEnabled=false;
             note.Foreground=MutedBrush;
             note.Text=alreadyDownloaded?"正在核对 Playwright 专用 Firefox…":"正在下载 Playwright 专用 Firefox…";
             try{
@@ -270,17 +309,87 @@ public partial class MainWindow {
             }finally{
                 downloading=false;
                 actions.IsEnabled=true;
+                setup.IsEnabled=true;
+                preference.IsEnabled=true;
             }
         },false);
-        firefox.Tag=UiIcons.For("浏览器");
-        firefox.MinWidth=86;
-        actions.Children.Add(firefox);
-        var next=Button(duringInitialization?"下一步":"关闭",()=>Motion.Close(dialog,true,preview),true);
+        StylePlaywrightBrowserButton(firefox,"准备 Firefox");
+        firefox.IsEnabled=canPrepareFirefox;
+        setup.Children.Add(firefox);
+        if(requiredForReview){
+            preferenceStatus.Text="请先选择一个首选浏览器，再点「关闭」返回查看变更。";
+            preferenceStatus.Foreground=MorandiTheme.Warning;
+        }
+        var next=Button(duringInitialization?"下一步":"关闭",()=>{
+            var choice=browsers.SingleOrDefault(item=>item.IsChecked==true);
+            if(choice==null)return;
+            var value=(string)choice.Tag;
+            try{
+                if(value!=saved){
+                    if(preview&&InspectBrowserTools==null)previewPreferredBrowser=value;
+                    else BrowserToolInspector().SavePlaywrightPreferredBrowser(value);
+                }
+                Motion.Close(dialog,true,preview);
+            }catch(Exception ex){
+                preferenceStatus.Text="浏览器偏好未保存。"+DesktopLocalization.ExceptionText(ex);
+                preferenceStatus.Foreground=MorandiTheme.Warning;
+            }
+        },true);
         next.IsDefault=true;
-        next.IsCancel=true;
+        next.IsEnabled=saved.Length>0;
         next.Margin=new Thickness(8,4,0,4);
+        foreach(var browser in browsers)browser.Checked+=(s,e)=>{
+            next.IsEnabled=true;
+            preferenceStatus.Text=requiredForReview?"点击「关闭」保存选择，然后再点「查看变更」。":"Codex 开始新的网页任务时会优先使用所选浏览器。";
+            preferenceStatus.Foreground=MutedBrush;
+        };
         actions.Children.Add(next);
         return dialog;
+    }
+
+    StackPanel PlaywrightBrowserChoices(string selected,out RadioButton[] browsers,out TextBlock status){
+        var section=new StackPanel{Margin=new Thickness(0,6,0,10)};
+        section.Children.Add(T("你想让AI主要使用哪个浏览器？",13,TextBrush));
+        var choices=new WrapPanel();
+        status=T("Codex 开始新的网页任务时会优先使用所选浏览器。",12,MutedBrush);
+        foreach(var browser in PlaywrightBrowsers){
+            var radio=new RadioButton{
+                Tag=browser.Key,GroupName="PlaywrightPreferredBrowser",FontSize=13,
+                Style=(Style)Resources["KitCliChoice"],IsChecked=browser.Key==selected
+            };
+            StylePlaywrightBrowserButton(radio,browser.Value,browser.Key);
+            Motion.Button(radio,preview);
+            choices.Children.Add(radio);
+        }
+        browsers=choices.Children.OfType<RadioButton>().ToArray();
+        section.Children.Add(choices);
+        section.Children.Add(status);
+        return section;
+    }
+
+    static void StylePlaywrightBrowserButton(ContentControl control,string label,string browser=null){
+        control.Width=116;
+        control.Height=36;
+        control.Margin=new Thickness(0,4,8,4);
+        control.Padding=new Thickness(10,7,10,7);
+        if(control is Button){
+            control.Tag=null;
+            control.Background=MorandiTheme.Locked;
+            control.BorderBrush=MorandiTheme.Accent;
+            control.HorizontalContentAlignment=HorizontalAlignment.Center;
+        }
+        System.Windows.Automation.AutomationProperties.SetName(control,label);
+        if(browser==null)return;
+        using(var stream=typeof(MainWindow).Assembly.GetManifestResourceStream("Native.Playwright-"+browser+".png")){
+            var icon=BitmapFrame.Create(stream,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+            icon.Freeze();
+            var content=new StackPanel{Orientation=Orientation.Horizontal};
+            content.Children.Add(new Image{
+                Source=icon,Width=16,Height=16,Margin=new Thickness(0,0,7,0),VerticalAlignment=VerticalAlignment.Center
+            });
+            content.Children.Add(new TextBlock{Text=label,VerticalAlignment=VerticalAlignment.Center});
+            control.Content=content;
+        }
     }
 
     NativeBrowserTools BrowserToolInspector(){
@@ -328,8 +437,7 @@ public partial class MainWindow {
         SaveBrowserToolView(directory,"02-Playwright-说明气泡",playwrightCli,null);
         SaveBrowserToolView(directory,"03-Chrome-DevTools-说明气泡",chromeDevToolsMcp,null);
         playwrightCli.IsChecked=chromeDevToolsMcp.IsChecked=true;
-        wizard=1;
-        Navigate("初始化");
+        VerifyPlaywrightChoiceBeforeReview(directory);
         SaveBrowserToolView(directory,"04-配置确认",null,null);
         SaveBrowserToolView(directory,"05-前置检查弹窗",null,CreatePreflightDialog());
         ResetBrowserToolPreviewStages();
@@ -394,17 +502,71 @@ public partial class MainWindow {
         }
     }
 
+    void VerifyPlaywrightChoiceBeforeReview(string directory){
+        folderManagement.IsChecked=false;
+        cliNative.IsChecked=true;
+        GoToConfigurationStep(ModelsStep);
+        playwrightCli.IsChecked=false;
+        if(PlaywrightNeedsBrowserChoice())throw new InvalidOperationException("跳过 Playwright 时不应要求选择浏览器。");
+        playwrightCli.IsChecked=true;
+        var review=InitializationFlowTests.Descendants<Button>((DependencyObject)Content).Single(b=>Equals(b.Content,"查看变更"));
+        int opened=0;
+        PresentInitializationDialog=dialog=>{
+            opened++;
+            var close=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"关闭"));
+            var browsers=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)dialog.Content).ToArray();
+            if(dialog.Title!=PlaywrightExtensionTitle||close.IsEnabled||browsers.Any(browser=>browser.IsChecked==true))
+                throw new InvalidOperationException("未选浏览器时，查看变更应弹出必选提示。");
+            if(opened==1){
+                SaveBrowserToolView(directory,"11-查看变更前选择浏览器",null,dialog);
+                dialog.Close();
+                return;
+            }
+            browsers[0].IsChecked=true;
+            if(!close.IsEnabled||previewPreferredBrowser.Length!=0)
+                throw new InvalidOperationException("应在点击关闭后保存浏览器选择。");
+            dialog.ShowActivated=false;
+            dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+            dialog.Left=-20000;
+            dialog.Top=-20000;
+            dialog.ContentRendered+=(s,e)=>close.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(dialog.ShowDialog()!=true)throw new InvalidOperationException("浏览器选择未保存。");
+        };
+        try{
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=0||opened!=1||!PlaywrightNeedsBrowserChoice())
+                throw new InvalidOperationException("取消浏览器设置后不应进入查看变更。");
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=0||opened!=2||previewPreferredBrowser!="chrome"||PlaywrightNeedsBrowserChoice())
+                throw new InvalidOperationException("保存后应留在模型设置，等待再次点击查看变更。");
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=1||opened!=2)throw new InvalidOperationException("已有浏览器偏好时应直接进入查看变更。");
+        }finally{PresentInitializationDialog=null;}
+    }
+
     void VerifyExtensionNext(){
         var dialog=CreatePlaywrightExtensionDialog();
         var buttons=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).ToArray();
-        if(!buttons.Select(button=>Convert.ToString(button.Content)).SequenceEqual(new[]{"Edge","Chrome","Firefox","下一步"}))
+        if(!buttons.Select(button=>button.Content as string??System.Windows.Automation.AutomationProperties.GetName(button))
+            .SequenceEqual(new[]{"Chrome 扩展","Edge 扩展","准备 Firefox","下一步"}))
             throw new InvalidOperationException("扩展弹窗缺少浏览器按钮或下一步。");
+        var browsers=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)dialog.Content).ToArray();
+        if(!browsers.Select(System.Windows.Automation.AutomationProperties.GetName).SequenceEqual(new[]{"Chrome","Edge","Firefox"})
+            ||browsers.Count(browser=>browser.IsChecked==true)!=1||browsers[0].IsChecked!=true)
+            throw new InvalidOperationException("Playwright 首选浏览器的默认值或单选项不正确。");
+        browsers[1].IsChecked=true;
+        if(browsers.Count(browser=>browser.IsChecked==true)!=1||previewPreferredBrowser!="chrome")
+            throw new InvalidOperationException("Playwright 首选浏览器应单选，并在确认后更新。");
         dialog.ShowActivated=false;
         dialog.WindowStartupLocation=WindowStartupLocation.Manual;
         dialog.Left=-20000;
         dialog.Top=-20000;
         dialog.ContentRendered+=(s,e)=>buttons.Last().RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         if(dialog.ShowDialog()!=true)throw new InvalidOperationException("下一步按钮没有完成扩展弹窗。");
+        var reopened=CreatePlaywrightExtensionDialog(false);
+        var saved=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)reopened.Content).Single(browser=>browser.IsChecked==true);
+        if(System.Windows.Automation.AutomationProperties.GetName(saved)!="Edge")throw new InvalidOperationException("重新打开设置后未保留首选浏览器。");
+        reopened.Close();
     }
 
     void SaveBrowserToolView(string directory,string name,CheckBox hover,Window dialog){

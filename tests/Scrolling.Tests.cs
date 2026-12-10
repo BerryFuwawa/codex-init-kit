@@ -1,4 +1,4 @@
-using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Reflection;using System.Windows;using System.Windows.Controls;using System.Windows.Input;using System.Windows.Threading;
+using System;using System.Collections.Generic;using System.IO;using System.Linq;using System.Reflection;using System.Windows;using System.Windows.Controls;using System.Windows.Controls.Primitives;using System.Windows.Input;using System.Windows.Media;using System.Windows.Threading;
 namespace CodexKit {
 public static class ScrollingTests {
     const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
@@ -7,6 +7,84 @@ public static class ScrollingTests {
     static void Require(bool value,string message){if(!value)throw new InvalidDataException(message);}
     static void Pump(int ms){var frame=new DispatcherFrame();var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(ms)};timer.Tick+=(s,e)=>{timer.Stop();frame.Continue=false;};timer.Start();Dispatcher.PushFrame(frame);}
     static void Wheel(UIElement target,int delta){target.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,delta){RoutedEvent=Mouse.PreviewMouseWheelEvent});}
+    static T VisualChild<T>(DependencyObject root) where T:DependencyObject{
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
+            var child=VisualTreeHelper.GetChild(root,i);
+            var match=child as T??VisualChild<T>(child);
+            if(match!=null)return match;
+        }
+        return null;
+    }
+
+    static void VerifyRollbackList(MainWindow window,SmoothScrollViewer page){
+        var entries=Enumerable.Range(0,24).Select(i=>(object)new Dictionary<string,object>{
+            {"id",i.ToString()},{"kind","init"},{"version","滚动测试 "+i},{"available",true},
+            {"time","2026-12-10"},{"detail","配置、代理和全局规则备份。"}
+        }).ToArray();
+        typeof(MainWindow).GetField("status",Private).SetValue(window,new Dictionary<string,object>{{"rollbackEntries",entries}});
+        var originalHeight=window.Height;
+        window.Height=540;
+        Call(window,"Navigate","备份与回滚");
+        window.UpdateLayout();
+        Pump(70);
+        var list=(ListBox)Field(window,"rollbackList");
+        var inner=VisualChild<ScrollViewer>(list);
+        list.SelectedIndex=0;
+        inner.ScrollToTop();
+        page.ScrollToTop();
+        Pump(70);
+        var lines=SystemParameters.WheelScrollLines;
+        if(lines>0){
+            const int smallWheelDelta=12;
+            var expected=lines*18.0*smallWheelDelta/120.0;
+            Wheel(inner,-smallWheelDelta);
+            Pump(550);
+            Require(Math.Abs(inner.VerticalOffset-expected)<.75&&inner.ExtentHeight>entries.Length*20,
+                "Rollback wheel used item offsets. Extent="+inner.ExtentHeight+", offset="+inner.VerticalOffset+", expected pixels="+expected);
+            Require(page.VerticalOffset<.5&&list.SelectedIndex==0,"Wheel movement changed the page or the selected backup");
+            Wheel(inner,smallWheelDelta);
+            Pump(550);
+            Require(inner.VerticalOffset<.75,"Reversing a small wheel step did not return to the top");
+        }
+        inner.ScrollToBottom();
+        Pump(60);
+        page.ScrollToTop();
+        Pump(60);
+        if(lines!=0){
+            Wheel(inner,-120);
+            Pump(550);
+            Require(page.VerticalOffset>1,"Backup list did not pass wheel input to the page at its lower boundary");
+        }
+        window.Height=originalHeight;
+    }
+
+    static void VerifyHistoryScrollThumb(MainWindow window){
+        var records=(Dictionary<string,OperationRecord>)Field(window,"operationRecords");
+        for(int i=0;i<300;i++){
+            var path=Path.Combine(Path.GetTempPath(),"scroll-fixture-"+i+".log");
+            var record=OperationRecord.Create(i.ToString(),"历史操作 "+i,path);
+            records.Add(path,record);
+        }
+        Call(window,"Navigate","日志");
+        window.UpdateLayout();
+        var picker=InitializationFlowTests.Descendants<ComboBox>((DependencyObject)window.Content).Single();
+        picker.ApplyTemplate();
+        var popup=(Popup)picker.Template.FindName("PART_Popup",picker);
+        picker.IsDropDownOpen=true;
+        try{
+            Pump(150);
+            var inner=VisualChild<ScrollViewer>(popup.Child);
+            var bar=(ScrollBar)inner.Template.FindName("PART_VerticalScrollBar",inner);
+            bar.ApplyTemplate();
+            var track=(Track)bar.Template.FindName("PART_Track",bar);
+            Require(inner.ScrollableHeight>0&&bar.IsVisible,"Long log history has no scrollbar");
+            var slot=LayoutInformation.GetLayoutSlot(track.Thumb).Height;
+            Require(slot>=23.5,"Log scrollbar allocated a clipped thumb of "+slot+" DIPs");
+            inner.ScrollToBottom();
+            Pump(60);
+            Require(Math.Abs(inner.VerticalOffset-inner.ScrollableHeight)<1,"The last history entry is unreachable");
+        }finally{picker.IsDropDownOpen=false;records.Clear();}
+    }
     public static void Run(){
         SmoothScrollViewer.Verify();
         var window=new MainWindow(true){Left=-20000,Top=-20000,Opacity=0,ShowInTaskbar=false};typeof(MainWindow).GetField("githubLogText",Private).SetValue(window,String.Join("\n",Enumerable.Range(0,100).Select(i=>"下载记录 "+i)));window.Show();Call(window,"Navigate","更新与下载");window.UpdateLayout();Pump(80);
@@ -24,6 +102,8 @@ public static class ScrollingTests {
             inner.ScrollToBottom();Pump(50);scroll.ScrollToTop();Pump(50);Wheel(inner,-120);Pump(700);Require(scroll.VerticalOffset>1,"Log boundary did not pass wheel input to the page");
             scroll.StopAnimation();scroll.ScrollToVerticalOffset(90);Pump(50);position=scroll.VerticalOffset;Call(window,"GitHubLog","模拟新下载记录");Pump(80);Require(Math.Abs(scroll.VerticalOffset-position)<1,"Appending download output pulled the page away from the reader");
             scroll.AnimateTo(scroll.ScrollableHeight);Pump(40);Call(window,"Navigate","概览");Pump(300);Require(!scroll.IsMoving,"Page navigation retained an old wheel animation");
+            VerifyRollbackList(window,scroll);
+            VerifyHistoryScrollThumb(window);
         }finally{scroll.StopAnimation();window.Close();}
     }
 }

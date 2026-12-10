@@ -4,7 +4,7 @@ Codex Init Kit 是一个 Windows 中文桌面工具，用向导配置 OpenAI Cod
 
 **[下载 CodexInitKit.exe](https://github.com/BerryFuwawa/codex-init-kit/releases/latest/download/CodexInitKit.exe)** · [Windows 使用手册](docs/Desktop.md) · [版本与更新记录](https://github.com/BerryFuwawa/codex-init-kit/releases)
 
-Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.1 更新说明](docs/Release-2.4.1.md)
+Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.2 更新说明](docs/Release-2.4.2.md)
 
 ![Codex Init Kit 中文界面与功能总览](assets/readme-banner.png)
 
@@ -41,7 +41,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.1 更新说
 
 ## 按需添加浏览器工具
 
-- **Playwright CLI** 适合让 Codex 点击、填表和读取网页。可直接使用已安装的 Chrome 或 Edge，也可以安装扩展来操作现有标签页。专用 Firefox 在你确认后才下载。
+- **Playwright CLI** 适合让 Codex 点击、填表和读取网页。启用后可选择 Chrome、Edge 或 Firefox 作为首选浏览器。Chrome 和 Edge 可安装扩展来操作已打开的标签页，专用 Firefox 在你确认后下载。
 - **Chrome DevTools MCP** 适合查看 Chrome 网页报错、网络请求和加载性能。
 
 两项都可以在「初始化 → 功能选择」中单独勾选。已安装的工具会自动识别，支持单独卸载。[浏览器工具说明](docs/Settings.md#浏览器工具)
@@ -69,13 +69,13 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.1 更新说
 
 ![浏览器组件检查与网页读取验收](assets/screenshots/v2.4.1/browser.png)
 
-![设置 Playwright 浏览器时可选 Edge、Chrome 或 Firefox](assets/screenshots/v2.3.10/playwright-browser-choice.png)
+![为 Playwright 选择首选浏览器](assets/screenshots/v2.4.2/playwright-browser-choice.png)
 
 ![检查 CLI 和维护组件](assets/screenshots/v2.4.1/cli.png)
 
 ![更新与 GitHub 镜像设置](assets/screenshots/v2.4.1/updates.png)
 
-![中文日志与原始输出](assets/screenshots/v2.4.1/logs.png)
+![日志历史与清除日志](assets/screenshots/v2.4.2/logs.png)
 
 </details>
 
