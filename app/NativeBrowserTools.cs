@@ -40,6 +40,7 @@ internal sealed class NativeBrowserTools {
     string BrowserCache{get{return Path.Combine(root,"playwright-browsers");}}
     string PlaywrightLauncher{get{return Path.Combine(root,"playwright-launcher.cjs");}}
     string PlaywrightPairScript{get{return Path.Combine(root,"playwright-pair.cjs");}}
+    string PlaywrightWindowScript{get{return Path.Combine(root,"playwright-window-mode.cjs");}}
     string PlaywrightConnectHelper{get{return Path.Combine(root,"CodexInitKit.PlaywrightConnect.exe");}}
     string PlaywrightBrowserPreferencePath{get{return Path.Combine(root,BrowserPreferenceFile);}}
 
@@ -128,7 +129,8 @@ internal sealed class NativeBrowserTools {
         return PlaywrightInstallation()==BrowserToolInstallation.Managed
             &&(NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
                 ||!File.Exists(PlaywrightConnectHelper)||!File.Exists(PlaywrightPairScript)
-                ||!NativeData.Read(PlaywrightLauncher).Contains("attach-auto"));
+                ||!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=NativeData.Resource("PlaywrightWindowMode.cjs")
+                ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-window-mode.cjs"));
     }
 
     bool OwnChromeCommand(string command){
@@ -181,11 +183,15 @@ internal sealed class NativeBrowserTools {
             "  process.argv.splice(approval, 1);\n"+
             "  delete process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN;\n"+
             "}\n"+
+            "require('./playwright-window-mode.cjs').enableFor("+NativeData.Json.Serialize(entry)+");\n"+
             "require("+NativeData.Json.Serialize(entry)+");\n";
         var expected=PlaywrightSkill();
         var currentSkill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
         if(currentSkill!=skill)throw new IOException("操作期间 Playwright 技能发生变化，已保留现有修改，请重试。");
         if(skill!=expected)beforeWrite();
+        var windowScript=NativeData.Resource("PlaywrightWindowMode.cjs");
+        if(!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=windowScript)
+            NativeData.Write(PlaywrightWindowScript,windowScript);
         if(!File.Exists(PlaywrightLauncher)||NativeData.Read(PlaywrightLauncher)!=launcher)
             NativeData.Write(PlaywrightLauncher,launcher);
         if(skill!=expected){
@@ -275,7 +281,7 @@ internal sealed class NativeBrowserTools {
             services.Log("未找到 Init Kit 管理的 Playwright CLI。");
             return;
         }
-        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,PlaywrightPairScript,PlaywrightConnectHelper,BrowserCache,PlaywrightBrowserPreferencePath});
+        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,PlaywrightPairScript,PlaywrightWindowScript,PlaywrightConnectHelper,BrowserCache,PlaywrightBrowserPreferencePath});
         RemoveAssets(assets,()=>{
             BackupRemoval(paths.PlaywrightSkill);
             File.Delete(paths.PlaywrightSkill);

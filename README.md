@@ -4,7 +4,7 @@ Codex Init Kit 是一个 Windows 中文桌面工具，用向导配置 OpenAI Cod
 
 **[下载 CodexInitKit.exe](https://github.com/BerryFuwawa/codex-init-kit/releases/latest/download/CodexInitKit.exe)** · [Windows 使用手册](docs/Desktop.md) · [版本与更新记录](https://github.com/BerryFuwawa/codex-init-kit/releases)
 
-Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.3 更新说明](docs/Release-2.4.3.md)
+Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.4 更新说明](docs/Release-2.4.4.md)
 
 ![Codex Init Kit 中文界面与功能总览](assets/readme-banner.png)
 
@@ -42,7 +42,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.3 更新说
 
 ## 按需添加浏览器工具
 
-- **Playwright CLI** 适合让 Codex 点击、填表和读取网页，默认在后台运行。选择 Chrome 或 Edge 后，可按「帮助我」里的图示复制扩展令牌，粘贴并验证连接。令牌保存在 Windows 凭据管理器，供 Codex 以后连接时使用。Firefox 无需令牌，专用版在你确认后下载。
+- **Playwright CLI** 适合让 Codex 点击、填表和读取网页。独立 Chrome 和 Edge 优先最小化启动，随时可从任务栏打开。用扩展连接日常浏览器时，可按「帮助我」里的图示复制令牌，粘贴并验证连接。令牌保存在 Windows 凭据管理器。Firefox 无需令牌，专用版在你确认后下载。
 - **Chrome DevTools MCP** 适合查看 Chrome 网页报错、网络请求和加载性能。
 
 两项都可以在「初始化 → 功能选择」中单独勾选。已安装的工具会自动识别，支持单独卸载。[浏览器工具说明](docs/Settings.md#浏览器工具)

@@ -273,6 +273,11 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             Assert(skill.Contains("默认使用 Playwright CLI 和首选浏览器")&&skill.Contains("精确读取，精简返回")
                 &&skill.Contains("browser-preference")
                 &&skill.Contains("attach --extension=chrome --init-kit-manual-approval"),"missing Playwright workflow");
+            var browserTools=Path.Combine(paths.Home,"browser-tools");
+            var windowScript=Path.Combine(browserTools,"playwright-window-mode.cjs");
+            Assert(NativeData.Read(windowScript)==NativeData.Resource("PlaywrightWindowMode.cjs")
+                &&NativeData.Read(Path.Combine(browserTools,"playwright-launcher.cjs")).Contains("playwright-window-mode.cjs")
+                &&skill.Contains("独立浏览器默认有窗口"),"missing Playwright window settings");
             Assert(!tools.PlaywrightRulesNeedUpdate(),"new install reported outdated skill");
             tools.InstallPlaywright(()=>changes++);
             Assert(changes==1&&commands.Calls.Count==1,"current install reapplied the rule");
@@ -295,7 +300,8 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             tools.SavePlaywrightPreferredBrowser("msedge");
             Assert(tools.PlaywrightPreferredBrowser()=="msedge"&&commands.Calls.Count==1,"selecting a browser performed setup work");
             tools.UninstallPlaywright();
-            Assert(!File.Exists(paths.PlaywrightSkill)&&!tools.PlaywrightRulesNeedUpdate()&&tools.PlaywrightPreferredBrowser()=="","uninstalled skill or preference was retained");
+            Assert(!File.Exists(paths.PlaywrightSkill)&&!tools.PlaywrightRulesNeedUpdate()&&tools.PlaywrightPreferredBrowser()==""
+                &&!File.Exists(Path.Combine(paths.Home,"browser-tools","playwright-window-mode.cjs")),"uninstalled skill, window script, or preference was retained");
             tools.SavePlaywrightPreferredBrowser("chrome");
             Assert(tools.PlaywrightPreferredBrowser()=="chrome"&&!File.Exists(paths.PlaywrightSkill),"pre-initialization browser preference activated the skill");
             var external=Path.Combine(paths.Home,"external");

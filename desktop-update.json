@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.3",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.3/CodexInitKit.exe",
-    "sha256":  "68adde41c33bc53362b5c03dada6fe5c69c23c6f4ad468a703af8cbe407479f8",
-    "notes":  "官方独立 CLI 支持登录后自动更新。Playwright 新增连接验证和令牌教程，默认在后台运行。"
+    "version":  "2.4.4",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.4/CodexInitKit.exe",
+    "sha256":  "b5025a3b644aaf34fe7df7b01623e05cff88533329640e1f06c336872dd4425e",
+    "notes":  "Playwright 独立 Chrome 和 Edge 优先最小化启动，减少网页操作时窗口切到前台。"
 }
