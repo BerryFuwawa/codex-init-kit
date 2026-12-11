@@ -17,7 +17,7 @@ using System.Net.Sockets;
 
 namespace CodexKit {
 public static class Core {
-public const string Version = "2.4.5";
+public const string Version = "2.4.6";
     public const string Repository = "BerryFuwawa/codex-init-kit";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInitKit", "Desktop");
     public static string NetworkSettingsPath {get{return Path.Combine(Root,"network.json");}}
@@ -111,6 +111,7 @@ public const string Version = "2.4.5";
         normalized["commandLineFirst"]=ReadOptionBoolean(source,"commandLineFirst",true);
         normalized["openSourceReference"]=ReadOptionBoolean(source,"openSourceReference",true);
         normalized["allowCloseRunningApp"]=ReadOptionBoolean(source,"allowCloseRunningApp",false);
+        if(ReadOptionBoolean(source,"deferDesktopComponents",false))normalized["deferDesktopComponents"]=true;
         if(source.ContainsKey("retryStages"))normalized["retryStages"]=ReadOptionString(source,"retryStages","");
         if(source.ContainsKey("closeApprovedProcesses"))
             normalized["closeApprovedProcesses"]=ReadOptionString(source,"closeApprovedProcesses","");
@@ -175,7 +176,7 @@ public const string Version = "2.4.5";
         if(operation!="initialize")return NeedsAdmin(operation)||operation=="guard-install";
         string retry=Value(options,"retryStages","");
         var stages=retry.Split(',');
-        return (guard && (retry.Length==0 || stages.Contains("guard"))) ||
+        return (guard && !ReadOptionBoolean(options,"deferDesktopComponents",false) && (retry.Length==0 || stages.Contains("guard"))) ||
             (RemoteRelaySelected(options) && (retry.Length==0 || stages.Contains("relay")));
     }
     public static int Worker(string[] args) {

@@ -281,7 +281,8 @@ public partial class MainWindow {
         var left=Surface(native);left.Margin=new Thickness(0,0,8,0);grid.Children.Add(left);var right=Surface(standalone);Grid.SetColumn(right,1);grid.Children.Add(right);content.Children.Add(grid);
         content.Children.Add(T("更换 CLI 类型请在「初始化 → 功能选择」中选择，再完成初始化。",12,MutedBrush));
         if(mode!="DesktopNative"&&mode!="OfficialStandalone")Row(content,Button("重新检测 CLI",async()=>await Run("status","重新检测 CLI",false),false));
-        var updatePanel=Card("组件更新","可分别更新桌面版和独立 CLI。");Row(updatePanel,Button("更新官方独立 CLI",async()=>await Run("official-cli-update","更新官方独立 CLI",true),true),Button("更新桌面版（含原生 CLI）",async()=>await Run("desktop-update","更新桌面版",true),false));
+        var updatePanel=Card("组件更新","原生 CLI 随 ChatGPT 桌面版更新，官方独立 CLI 可单独更新。");
+        Row(updatePanel,Button("更新官方独立 CLI",async()=>await Run("official-cli-update","更新官方独立 CLI",true),true),OfficialDesktopInstallerButton(false));
         Row(updatePanel,OfficialCliAutoUpdateButton());
         var protect=Card("启动保护",Core.Value(status,"protectionInstalled","")=="True"?"已安装 · 登录时自动检查与维护":"未安装，或尚未读取状态");Row(protect,Button("安装 / 修复保护",async()=>await Run("guard-install","安装启动保护",true),true),Button("诊断助手",async()=>{repairTab=0;Navigate("连接与修复");await Run("doctor","诊断助手",false);},false),Button("卸载启动保护",async()=>await Run("guard-uninstall","卸载启动保护",true),false));
     }
@@ -330,6 +331,7 @@ public partial class MainWindow {
     Window CreateMessageDialog(string title,string message,out TextBlock messageText,out WrapPanel actions,UIElement afterMessage=null,double maxBodyHeight=380){
         var area=AvailableDialogArea();var dialog=DialogWindow(title,540);
         var panel=new Grid{Margin=new Thickness(20)};panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});panel.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});panel.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});var heading=T(title,20,TextBrush);panel.Children.Add(heading);
+        heading.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Title"){Source=dialog});
         messageText=T(message,13,MutedBrush);
         var body=new SmoothScrollViewer{Content=messageText,MaxHeight=Math.Max(70,Math.Min(maxBodyHeight,area.Height-180)),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Grid.SetRow(body,1);panel.Children.Add(body);
         if(afterMessage!=null){

@@ -156,7 +156,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("自定义规则与身份文件原样保留且可回滚",()=>{var f=new Fixture();NativeData.Write(f.P.Agents,"# 项目约定\n自定义内容。\n");NativeData.Write(f.P.Env,"CUSTOM=保留\n");foreach(var name in new[]{"installation_id","auth.json","state_5.sqlite",".codex-global-state.json"})NativeData.Write(Path.Combine(f.P.Home,name),"identity fixture "+name);var o=NativeDesktopWorkflow.Options(Settings(),10808);o.Cua=false;var result=new NativeDesktopReconcile(f.P,f.Services,o).Run(false);Assert(result.state=="complete"&&NativeData.Read(f.P.Agents).StartsWith("# 项目约定\n自定义内容。"),"custom rules removed");foreach(var name in new[]{"installation_id","auth.json","state_5.sqlite",".codex-global-state.json"})Assert(NativeData.Read(Path.Combine(f.P.Home,name))=="identity fixture "+name,"identity touched");NativeSession.Load(result.session,f.P).Restore(f.Registry);Assert(NativeData.Read(f.P.Agents)=="# 项目约定\n自定义内容。\n"&&NativeData.Read(f.P.Env)=="CUSTOM=保留\n"&&NativeData.Read(f.P.Config)=="# old-config\n","backup bytes");});
         Check("失败重试只运行所选阶段",()=>{var f=new Fixture();var s=Settings();s["retryStages"]="guard";f.AddDesktop(42,500);var before=NativeData.Read(f.P.Config);Assert(f.Run(s,true)==0&&f.Trace.SequenceEqual(new[]{"capture","guard"})&&NativeData.Read(f.P.Config)==before&&f.Process.Requested==0,"retry ran healthy stages");});
         Check("失败基础项重试保留已准备文件",()=>{var f=new Fixture();var o=NativeDesktopWorkflow.Options(Settings(),10808);o.Cua=false;f.Commands.FailRtk=true;var result=new NativeDesktopReconcile(f.P,f.Services,o).Run(false);Assert(result.state=="partial"&&File.Exists(f.P.Agents),"stopped independent config steps");var before=System.IO.File.GetLastWriteTimeUtc(NativePath.Io(f.P.Config));f.Commands.FailRtk=false;Assert(new NativeDesktopReconcile(f.P,f.Services,o).Run(false).state=="complete"&&System.IO.File.GetLastWriteTimeUtc(NativePath.Io(f.P.Config))==before,"repeated config write");});
-        Check("更新预检网络失败不阻止其他重试",()=>{var f=new Fixture();f.AddDesktop(42,500);f.Commands.Mode="network";var s=Settings();s["retryStages"]="desktop,official";var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));Assert(!Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0&&f.Log.Count(x=>x.Contains("更新预检未完成"))==2,"network failure interrupted retry or requested close");f.Fail="desktop";Assert(f.Run(s,false)==2&&f.Trace.Contains("official"),"independent retry did not continue");});
+        Check("更新预检网络失败不阻止其他重试",()=>{var f=new Fixture();f.AddDesktop(42,500);f.Commands.Mode="network";var s=Settings();s["retryStages"]="desktop,official";var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));Assert(!Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0&&f.Log.Count(x=>x.Contains("更新预检未完成"))==1,"network failure interrupted retry or requested close");f.Fail="desktop";Assert(f.Run(s,false)==2&&f.Trace.Contains("official"),"independent retry did not continue");});
         Check("健康组件仍在完整初始化前确认关闭",()=>{var f=new Fixture();var s=Settings();var o=NativeDesktopWorkflow.Options(s,10808);new NativeCua(f.P,f.Services).Run(true,Path.Combine(root,"healthy-running-cua"));var repair=new NativeDesktopBrowser(f.P,f.Services,f.Log.Add);repair.Repair();f.AddDesktop(42,500);repair.Repair();var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(((System.Collections.IList)pre["processes"]).Count==2&&Convert.ToInt32(pre["runningCount"])==2&&Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0,"full initialization missing close confirmation");});
         Check("必要文件替换才出现关闭原因",()=>{var f=new Fixture();f.AddDesktop(42,500);var s=Settings();s["cuaRepair"]=true;var o=NativeDesktopWorkflow.Options(s,10808);var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(Convert.ToBoolean(pre["requiresClose"])&&((System.Collections.IList)pre["processes"]).Count==2&&Core.Json.Serialize(pre).Contains("中断"),"missing close impact");s["retryStages"]="cli";pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(!Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0,"unrelated retry closes app");});
         Check("Codex 升级时在确认关闭前暂停初始化",()=>{
@@ -166,11 +166,40 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             var report=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,options,settings,app=>true)));
             Assert((bool)report["desktopUpdatePending"]&&!(bool)report["requiresClose"]&&((System.Collections.IList)report["processes"]).Count==0,"Upgrade requested app closure");
             var workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,f,f.Log.Add,app=>true);
-            Assert(workflow.Run(options,false)==1&&(bool)f.Result()["desktopUpdatePending"]&&f.Process.Requested==0&&f.Trace.Count==0
-                &&NativeData.Read(f.P.Config)=="# old-config\n","Upgrade arriving after preflight did not block the worker");
+            Assert(workflow.Run(options,false)==2&&(bool)f.Result()["desktopUpdatePending"]&&f.Process.Requested==0
+                &&!f.Trace.Any(x=>x=="desktop"||x=="browser"||x.StartsWith("select:"))&&f.Trace.Contains("official-auto-on")
+                &&NativeData.Read(f.P.Config)!="# old-config\n","Active upgrade did not preserve independent setup and defer desktop changes");
             settings["allowCloseRunningApp"]=false;settings["retryStages"]="playwright";settings["playwrightCli"]=true;
             workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,f,f.Log.Add,app=>true);
             Assert(workflow.Run(NativeDesktopWorkflow.Options(settings,10808),false)==0&&f.Trace.Contains("playwright")&&f.Process.Requested==0,"Upgrade blocked a retry that does not need the desktop package");
+            var afterPreflight=new Fixture();afterPreflight.AddDesktop(42,500);
+            var deferred=Settings();deferred["deferDesktopComponents"]=true;
+            var safeRemainder=new NativeDesktopWorkflow(afterPreflight.P,afterPreflight.Services,deferred,afterPreflight,afterPreflight.Log.Add,app=>false);
+            Assert(safeRemainder.Run(NativeDesktopWorkflow.Options(deferred,10808),true)==2&&afterPreflight.Process.Requested==0
+                &&!afterPreflight.Trace.Contains("guard")&&!Core.WorkerNeedsAdmin("initialize",true,deferred),"Upgrade finishing during preflight still needs a safe, non-elevated partial run");
+        });
+        Check("官网安装器按已安装版本核对更新结果",()=>{
+            var before=new Version("26.1201.5006.0");
+            var after=new Version("26.1209.2433.0");
+            int healthChecks=0;Action verify=()=>healthChecks++;
+            var unchanged=OfficialDesktopInstaller.DescribeResult(before,before,verify);
+            Assert(!unchanged.Confirmed&&unchanged.Message.Contains("仍为")&&healthChecks==0,"An unchanged package was reported as updated");
+            var unhealthy=OfficialDesktopInstaller.DescribeResult(before,after,()=>{throw new IOException("正在更新");});
+            Assert(!unhealthy.Confirmed&&unhealthy.Message.Contains("仍待确认"),"An unhealthy package was reported as updated");
+            var updated=OfficialDesktopInstaller.DescribeResult(before,after,verify);
+            Assert(updated.Confirmed&&updated.Message.Contains("已更新")&&healthChecks==1,"An updated package must pass the health check");
+            Assert(!OfficialDesktopInstaller.DescribeResult(before,null,verify).Confirmed&&healthChecks==1,"A missing package was reported as updated");
+            int attempts=0;
+            var confirmed=OfficialDesktopInstaller.WaitForResult(()=>++attempts==1?unchanged:updated,TimeSpan.FromMilliseconds(1),TimeSpan.FromSeconds(5),System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+            Assert(confirmed==updated&&attempts==2,"Verification did not wait for the new package or stop when verified");
+            var timedOut=OfficialDesktopInstaller.WaitForResult(()=>unchanged,TimeSpan.FromSeconds(3),TimeSpan.Zero,System.Threading.CancellationToken.None).GetAwaiter().GetResult();
+            Assert(timedOut==unchanged&&!timedOut.Confirmed,"A timed-out check reported success");
+            using(var cancellation=new System.Threading.CancellationTokenSource()){
+                bool stopped=false;
+                try{OfficialDesktopInstaller.WaitForResult(()=>{cancellation.Cancel();return unchanged;},TimeSpan.FromSeconds(3),TimeSpan.FromSeconds(60),cancellation.Token).GetAwaiter().GetResult();}
+                catch(OperationCanceledException){stopped=true;}
+                Assert(stopped,"Closing the update dialog did not stop verification");
+            }
         });
         Check("只采用 Codex 的商店升级记录",()=>{
             var installed=new Version("26.1201.5006.0");
@@ -363,8 +392,46 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             var removed=NativeDesktopReconcile.RulesText(applied,disabled,f.P);
             Assert(!removed.Contains(marker)&&removed.Contains(userText)&&removed.Contains("## 优先使用命令行"),"unchecking removed unrelated content or kept guidance");
         });
-        Check("原生任务完整完成协议",()=>{var f=new Fixture();var options=Settings();var result=f.Run(options,true);Assert(result==0&&f.Trace.SequenceEqual(new[]{"detect","capture","desktop","official","guard","official-auto-on","official-missing","select:official-standalone","verify:official-standalone","browser","verify:official-standalone"}),String.Join(",",f.Trace));var report=f.Result();Assert((string)report["state"]=="complete"&&f.Log.Any(x=>x.Contains("\"stageId\":\"base\"")),"result and progress");Assert(NativeData.Read(f.P.Config).Contains("generate_memories = true")&&NativeData.Read(f.P.Agents).Contains("按需笔记"),"real isolated generation");});
+        Check("原生任务完整完成协议",()=>{var f=new Fixture();var options=Settings();var result=f.Run(options,true);Assert(result==0&&f.Trace.SequenceEqual(new[]{"detect","capture","official","guard","official-auto-on","official-missing","select:official-standalone","verify:official-standalone","browser","desktop","verify:official-standalone"}),String.Join(",",f.Trace));var report=f.Result();Assert((string)report["state"]=="complete"&&f.Log.Any(x=>x.Contains("\"stageId\":\"base\"")),"result and progress");Assert(NativeData.Read(f.P.Config).Contains("generate_memories = true")&&NativeData.Read(f.P.Agents).Contains("按需笔记"),"real isolated generation");});
         Check("基础个别失败保留配置并继续独立操作",()=>{var f=new Fixture();f.Commands.FailRtk=true;Assert(f.Run(Settings(),true)==2,"partial code");Assert(f.Trace.Contains("official")&&f.Trace.Contains("guard")&&f.Trace.Contains("browser")&&f.Trace.Any(x=>x.StartsWith("select:"))&&!f.Trace.Contains("restore"),"independent steps stopped");Assert(File.Exists(f.P.Config)&&File.Exists(f.P.Agents),"prepared config lost");});
+        Check("有新版时只在初始化末尾交给官网安装器",()=>{
+            var f=new Fixture{OfferDesktopUpdate=true};
+            Assert(f.Run(Settings(),true)==2&&Core.Value(f.Result(),"desktopInstallerVersion","")=="26.1.0.0"&&f.Trace.IndexOf("desktop")>f.Trace.IndexOf("browser"),"The installer was not handed off after configuration");
+            var latest=new Fixture();
+            Assert(latest.Run(Settings(),true)==0&&Core.Value(latest.Result(),"desktopInstallerVersion","")=="","The latest version requested an installer");
+        });
+        Check("WinGet 漏列时仍可通过 OpenAI 版本清单发现桌面更新",()=>{
+            var f=new Fixture();var component=f.Component();
+            f.Downloads.Online=true;
+            f.Downloads.DesktopManifest="{\"schemaVersion\":1,\"packageIdentity\":\"OpenAI.Codex\",\"storeProductId\":\"9PLM9XGG6VKS\",\"buildVersion\":\"26.1209.2433.0\",\"releaseVersion\":\"26.1209.21633\"}";
+            f.Commands.Mode="no-installed-match";
+            Assert(component.DesktopInstallerUpdateAvailable(new OfficialDesktop{Version="26.1201.5006.0"}),"Official information did not detect the missed update");
+            Assert(!component.DesktopInstallerUpdateAvailable(new OfficialDesktop{Version="26.1209.2433.0"})&&!f.Commands.Calls.Any(x=>x.StartsWith("winget"))&&f.Downloads.FileCalls==0,"Official check ran the Store or downloaded an installer");
+            f.Downloads.DesktopManifest=f.Downloads.DesktopManifest.Replace("OpenAI.Codex","Other.App");
+            bool unknown=false;
+            try{component.DesktopInstallerUpdateAvailable(new OfficialDesktop{Version="26.1201.5006.0"});}
+            catch(IOException ex){unknown=ex.Message.Contains("未能确认");}
+            Assert(unknown,"Unrecognized package and missing Store match were reported as current");
+            f.Commands.Mode="restart";
+            Assert(component.DesktopInstallerUpdateAvailable(new OfficialDesktop{Version="26.1.0.0"}),"Store fallback did not detect its update");
+        });
+        Check("已有最新桌面版时立即结束官网更新检查",()=>{
+            var f=new Fixture();
+            var installed=f.Services.Desktop.Discover();
+            var before=new Version("26.1209.2433.0");
+            installed.Version=before.ToString();
+            f.Downloads.Online=true;
+            f.Downloads.DesktopManifest="{\"schemaVersion\":1,\"packageIdentity\":\"OpenAI.Codex\",\"storeProductId\":\"9PLM9XGG6VKS\",\"buildVersion\":\"26.1209.2433.0\"}";
+            int healthChecks=0;
+            Action<OfficialDesktop> verify=app=>healthChecks++;
+            var result=OfficialDesktopInstaller.CheckAlreadyCurrent(before,f.Services.Desktop,f.Downloads,verify);
+            Assert(result!=null&&result.Confirmed&&healthChecks==1&&f.Downloads.FileCalls==0&&result.Message.Contains(before.ToString()),"A current desktop package still needed the installer");
+            Assert(OfficialDesktopInstaller.CheckAlreadyCurrent(before,f.Services.Desktop,f.Downloads,app=>{throw new IOException("更新中");})==null,"An unhealthy package was accepted as current");
+            f.Downloads.DesktopManifest=f.Downloads.DesktopManifest.Replace("26.1209.2433.0","26.1211.1.0");
+            Assert(OfficialDesktopInstaller.CheckAlreadyCurrent(before,f.Services.Desktop,f.Downloads,verify)==null&&healthChecks==1,"An available update was skipped");
+            f.Downloads.Online=false;
+            Assert(OfficialDesktopInstaller.CheckAlreadyCurrent(before,f.Services.Desktop,f.Downloads,verify)==null,"A failed version request was treated as up to date");
+        });
         Check("普通更新失败不暂停依赖功能",()=>{var f=new Fixture();f.Fail="desktop";Assert(f.Run(Settings(),true)==2&&f.Trace.Contains("browser")&&f.Trace.Any(x=>x.StartsWith("select:")),"safe desktop failure continued");});
         Check("等待重启暂停依赖但保留配置",()=>{var f=new Fixture();f.Fail="desktop";f.Safe=false;Assert(f.Run(Settings(),true)==2&&File.Exists(f.P.Config)&&!f.Trace.Contains("guard")&&!f.Trace.Contains("browser")&&!f.Trace.Contains("websocket"),"unsafe dependency gating");});
         Check("手动选择优先自动检测",()=>{var f=new Fixture();var s=Settings();s["cliMode"]="desktop-native";Assert(f.Run(s,false)==0&&!f.Trace.Contains("detect")&&!f.Trace.Contains("official-missing")&&f.Trace.Contains("select:desktop-native"),"manual selection");});
@@ -509,7 +576,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
     sealed class RegistryFake:INativeRegistry {internal Dictionary<string,RegistryValueState> V=new Dictionary<string,RegistryValueState>();public RegistryValueState Get(string k){return V.ContainsKey(k)?V[k]:new RegistryValueState{Exists=false};}public RegistryValueState GetMachine(string k){return new RegistryValueState{Exists=false};}public void Set(string k,RegistryValueState v){V[k]=v;}}
     sealed class DesktopFake:INativeDesktop {internal OfficialDesktop App;public OfficialDesktop Discover(){return App;}}
     sealed class ProcessFake:INativeProcesses {internal List<ProcessIdentity> Entries=new List<ProcessIdentity>();internal int Requested;public List<ProcessIdentity> List(NativePaths p,OfficialDesktop app){return Entries.ToList();}public List<ProcessIdentity> RuntimeUsers(NativePaths p,OfficialDesktop app){return List(p,app);}public void Terminate(ProcessIdentity p){Requested++;Entries.RemoveAll(x=>x.Key==p.Key);}public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop app,IEnumerable<ProcessIdentity> tracked,int ms){return Entries.ToList();}}
-    sealed class DownloadsFake:INativeDownloads {internal int Calls,TextCalls,FileCalls;internal bool Online,BadDigest;public string Text(string url,Func<string,bool> validate){Calls++;TextCalls++;if(!Online)throw new IOException("offline fixture");var value="{\"tag_name\":\"rust-v1.2.3\",\"assets\":[{\"name\":\"codex-package-x86_64-pc-windows-msvc.tar.gz\",\"digest\":\"sha256:"+NativeCua.HashBytes(Encoding.UTF8.GetBytes("archive-fixture"))+"\"}]}";if(!validate(value))throw new IOException("invalid fixture");return value;}public void File(string url,string target,Action<string> validate){Calls++;FileCalls++;if(!Online)throw new IOException("offline fixture");NativeFile.WriteAllText(target,BadDigest?"bad":"archive-fixture",new UTF8Encoding(false));validate(target);}}
+    sealed class DownloadsFake:INativeDownloads {internal int Calls,TextCalls,FileCalls;internal bool Online,BadDigest;internal string DesktopManifest;public string Text(string url,Func<string,bool> validate){Calls++;TextCalls++;if(!Online)throw new IOException("offline fixture");if(url==NativeDesktopComponents.DesktopVersionManifest){if(DesktopManifest==null||!validate(DesktopManifest))throw new IOException("invalid desktop fixture");return DesktopManifest;}var value="{\"tag_name\":\"rust-v1.2.3\",\"assets\":[{\"name\":\"codex-package-x86_64-pc-windows-msvc.tar.gz\",\"digest\":\"sha256:"+NativeCua.HashBytes(Encoding.UTF8.GetBytes("archive-fixture"))+"\"}]}";if(!validate(value))throw new IOException("invalid fixture");return value;}public void File(string url,string target,Action<string> validate){Calls++;FileCalls++;if(!Online)throw new IOException("offline fixture");NativeFile.WriteAllText(target,BadDigest?"bad":"archive-fixture",new UTF8Encoding(false));validate(target);}}
     sealed class CommandsFake:INativeCommands {
         internal List<string> Calls=new List<string>();internal NativePaths P;internal bool FailRtk,FailPlaywright;internal string Mode="",TaskFile;
         public NativeCommandResult Run(string file,string[] args,Dictionary<string,string> env,int timeout){Calls.Add(Path.GetFileName(file)+" "+String.Join(" ",args));
@@ -522,6 +589,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             if(file.EndsWith("tar.exe",StringComparison.OrdinalIgnoreCase)){if(args[0]=="-tzf")return new NativeCommandResult{Output="codex-package.json\nbin/codex.exe\n"};MakePackage(args[3]);return new NativeCommandResult{Output=""};}
             if(file.EndsWith("schtasks.exe",StringComparison.OrdinalIgnoreCase)){if(args[0]=="/Create"){TaskFile=args[4];return new NativeCommandResult{Output="完成"};}return new NativeCommandResult{Output=File.ReadAllText(TaskFile)};}
             if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase)&&!args.Contains("--id")&&Mode=="restart")return new NativeCommandResult{Output="Codex 9PLM9XGG6VKS 26.1.0.0 26.2.0.0 msstore"};
+            if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase)&&Mode=="no-installed-match")return new NativeCommandResult{ExitCode=unchecked((int)0x8a15002b),Output="找不到与输入条件匹配的已安装程序包。"};
             if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase))return new NativeCommandResult{ExitCode=Mode=="restart"?3010:Mode=="network"?unchecked((int)0x80072efd):unchecked((int)0x8a15002b),Output="找不到可用的升级。"};
             if(file.EndsWith("codex.exe",StringComparison.OrdinalIgnoreCase)){if(Mode=="no-upgrade-access")throw new Win32Exception(5);var content=File.ReadAllText(file);var version=System.Text.RegularExpressions.Regex.Match(content,@"fixture-version:(\S+)");return new NativeCommandResult{Output="codex-cli "+(version.Success?version.Groups[1].Value:"1.2.3")+"\n"};}
             if(args[0]=="--version")return new NativeCommandResult{Output="rtk 1.2.0\n"};if(FailRtk)return new NativeCommandResult{ExitCode=8,Error="模拟 RTK 失败"};
@@ -541,7 +609,8 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         public bool DesktopSafe{get{return Safe;}}void Step(string name){Trace.Add(name);if(Fail==name)throw new IOException("模拟 "+name+" 未完成");}
         public System.Net.IPEndPoint RelayTarget;
         public void EnableRelay(System.Net.IPEndPoint target){RelayTarget=target;Step("relay");}
-        public void DesktopUpdate(){Step("desktop");}public void OfficialCli(bool onlyIfMissing){Step(onlyIfMissing?"official-missing":"official");}public void Protection(){Step("guard");}public void Browser(){Step("browser");}
+        internal bool OfferDesktopUpdate;
+        public bool DesktopInstallerUpdateAvailable(OfficialDesktop desktop){Step("desktop");return OfferDesktopUpdate;}public void OfficialCli(bool onlyIfMissing){Step(onlyIfMissing?"official-missing":"official");}public void Protection(){Step("guard");}public void Browser(){Step("browser");}
         public void SetOfficialCliAutoUpdate(bool enabled){Step(enabled?"official-auto-on":"official-auto-off");}
         public string Playwright(Action beforeWrite){Step("playwright");return "Playwright CLI 就绪";}
         public string ChromeDevTools(Action beforeWrite){Step("chrome-devtools");return "Chrome DevTools MCP 就绪";}

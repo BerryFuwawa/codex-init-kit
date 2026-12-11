@@ -6,7 +6,7 @@
 
 原生 WPF 中文桌面工具，集中管理 Codex 初始化、浏览器连接、组件修复、CLI 和备份。默认窗口约 1000 × 740，最小 800 × 540；小屏幕可滚动查看，支持 Windows 缩放。
 
-本文对应桌面版 v2.4.5。[下载桌面版](https://github.com/BerryFuwawa/codex-init-kit/releases/latest) · [更新说明](Release-2.4.5.md)
+本文对应桌面版 v2.4.6。[下载桌面版](https://github.com/BerryFuwawa/codex-init-kit/releases/latest) · [更新说明](Release-2.4.6.md)
 
 ## 遇到问题，先选哪项？
 
@@ -67,7 +67,7 @@
 
 CLI 管理可手动更新官方独立 CLI 和桌面版，也可切换「官方独立 CLI 自动更新」。开启后，登录 Windows 时会在后台检查独立 CLI，Codex 空闲时才安装。桌面版原生 CLI 随 Microsoft Store 的桌面应用更新。
 
-没有可用升级时显示当前软件源没有更新。内置 CLI 版本探针因 Windows 错误码 5 受限，而官方包和签名检查通过时，单独提示验证受权限限制。一般更新失败会说明可在微软商店或 Codex 内手动更新。[桌面启动故障处理](DesktopStartupRecovery.md)
+没有可用升级时显示当前软件源没有更新。内置 CLI 版本探针因 Windows 错误码 5 受限，而官方包和签名检查通过时，单独提示验证受权限限制。桌面版更新在初始化的最后处理。官网安装器完成后会打开 ChatGPT，工具核对新版本并保留已完成的配置。遇到客户端反复提示下载，可从「CLI 管理 → 组件更新」打开官网安装器。[桌面启动故障处理](DesktopStartupRecovery.md)
 
 ## 备份、日志与更新
 

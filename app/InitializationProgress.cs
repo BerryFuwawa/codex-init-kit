@@ -18,7 +18,6 @@ internal sealed class InitializationProgress {
         if(Core.Value(options,"retryStages","").Length==0){Effects.Clear();EffectsKnown=false;}
         Stages.Clear();Outcome="";Summary="";Started=DateTime.UtcNow;Ended=null;
         Stages.Add(new InitializationStage("preflight","前置检查"));
-        if(Convert.ToBoolean(options["desktopUpdate"]))Stages.Add(new InitializationStage("desktop","更新桌面版"));
         Stages.Add(new InitializationStage("base","配置、目录与电脑操作"));
         if(Core.RemoteRelaySelected(options))Stages.Add(new InitializationStage("relay","开启远控转发"));
         if(Convert.ToBoolean(options["officialCliUpdate"]))Stages.Add(new InitializationStage("official","更新官方独立 CLI"));
@@ -28,6 +27,7 @@ internal sealed class InitializationProgress {
         if(Convert.ToBoolean(options["browserRepair"]))Stages.Add(new InitializationStage("browser","浏览器组件检查"));
         if(Core.BrowserToolSelected(options,"playwrightCli"))Stages.Add(new InitializationStage(NativeBrowserTools.PlaywrightStage,"准备 Playwright CLI"));
         if(Core.BrowserToolSelected(options,"chromeDevToolsMcp"))Stages.Add(new InitializationStage(NativeBrowserTools.ChromeDevToolsStage,"配置 Chrome DevTools MCP"));
+        if(Convert.ToBoolean(options["desktopUpdate"]))Stages.Add(new InitializationStage("desktop",OfficialDesktopInstaller.UpdateAction));
         var retry=Core.Value(options,"retryStages","");if(retry.Length>0)foreach(var stage in Stages.Where(x=>x.Id!="preflight"&&!retry.Split(',').Contains(x.Id))){InitializationStage old;if(previous.TryGetValue(stage.Id,out old)){stage.State=old.State;stage.Detail=old.Detail;}else{stage.State="skipped";stage.Detail="本次仅重试所选项目，此项未执行。";}}
     }
     internal void Apply(Dictionary<string,object> record){

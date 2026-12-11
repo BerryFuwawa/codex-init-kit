@@ -2,8 +2,8 @@ using System.Reflection;
 [assembly:AssemblyTitle("Codex Init Kit")]
 [assembly:AssemblyDescription("Codex workspace initialization, CUA repair and startup protection")]
 [assembly:AssemblyProduct("Codex Init Kit Desktop")]
-[assembly:AssemblyVersion("2.4.5.0")]
-[assembly:AssemblyFileVersion("2.4.5")]
-[assembly:AssemblyInformationalVersion("2.4.5")]
+[assembly:AssemblyVersion("2.4.6.0")]
+[assembly:AssemblyFileVersion("2.4.6")]
+[assembly:AssemblyInformationalVersion("2.4.6")]
 
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8",FrameworkDisplayName=".NET Framework 4.8")]

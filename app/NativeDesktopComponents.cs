@@ -17,7 +17,7 @@ using CodexKit.Native;
 namespace CodexKit {
 internal static class NativePackageHealth {
     internal const string UpgradeTitle="Codex 正在升级";
-    internal const string UpgradeInstructions="请查看 Codex 客户端左下角的升级提示。升级完成后，再使用 Init Kit 初始化。";
+    internal const string UpgradeInstructions="请查看 Codex 客户端左下角的升级提示。如果重启后仍反复出现下载按钮，可选择「"+OfficialDesktopInstaller.UpdateAction+"」，再在安装器里点「更新」。升级完成后，再使用 Init Kit 初始化。";
     static object ReadStatus(OfficialDesktop app){
         var managerType=Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime",true);
         var manager=Activator.CreateInstance(managerType);
@@ -53,9 +53,11 @@ internal static class NativeOfficialSignature {
     [StructLayout(LayoutKind.Sequential)]struct ProviderCertificate {public uint Size;public IntPtr Certificate;}
     [DllImport("wintrust.dll",ExactSpelling=true)]static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
     [DllImport("wintrust.dll",ExactSpelling=true)]static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr provider,uint index,[MarshalAs(UnmanagedType.Bool)]bool counter,uint counterIndex);
-    internal static void Verify(string path){
+    internal static void Verify(string path){VerifyPublisher(path,cert=>Regex.IsMatch(cert.Subject,@"\bOpenAI\b"),"OpenAI");}
+    internal static void VerifyMicrosoftInstaller(string path){VerifyPublisher(path,cert=>cert.GetNameInfo(X509NameType.SimpleName,false)=="Microsoft Corporation","Microsoft Corporation");}
+    static void VerifyPublisher(string path,Func<X509Certificate2,bool> matches,string publisher){
         var file=new TrustFile{Size=(uint)Marshal.SizeOf(typeof(TrustFile)),Path=NativePath.Io(path)};var pointer=Marshal.AllocHGlobal(Marshal.SizeOf(file));Marshal.StructureToPtr(file,pointer,false);var action=new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");var data=new TrustData{Size=(uint)Marshal.SizeOf(typeof(TrustData)),UI=2,Revocation=0,Choice=1,File=pointer,Flags=0x1000,Action=1};
-        try{int result=WinVerifyTrust(new IntPtr(-1),ref action,ref data);if(result!=0)throw new InvalidDataException("官方组件签名检查失败（0x"+unchecked((uint)result).ToString("X8")+"）："+path);var provider=WTHelperProvDataFromStateData(data.State);if(provider==IntPtr.Zero)throw new InvalidDataException("无法读取已验证的组件证书链。");var signerPointer=WTHelperGetProvSignerFromChain(provider,0,false,0);if(signerPointer==IntPtr.Zero)throw new InvalidDataException("无法读取已验证的组件签名者。");var signer=(ProviderSigner)Marshal.PtrToStructure(signerPointer,typeof(ProviderSigner));if(signer.Count==0||signer.Chain==IntPtr.Zero)throw new InvalidDataException("组件签名证书链为空。");var certificate=(ProviderCertificate)Marshal.PtrToStructure(signer.Chain,typeof(ProviderCertificate));using(var cert=new X509Certificate2(certificate.Certificate))if(!Regex.IsMatch(cert.Subject,@"\bOpenAI\b"))throw new InvalidDataException("组件签名发布者不是 OpenAI："+path);}finally{data.Action=2;WinVerifyTrust(new IntPtr(-1),ref action,ref data);Marshal.DestroyStructure(pointer,typeof(TrustFile));Marshal.FreeHGlobal(pointer);}
+        try{int result=WinVerifyTrust(new IntPtr(-1),ref action,ref data);if(result!=0)throw new InvalidDataException("官方组件签名检查失败（0x"+unchecked((uint)result).ToString("X8")+"）："+path);var provider=WTHelperProvDataFromStateData(data.State);if(provider==IntPtr.Zero)throw new InvalidDataException("无法读取已验证的组件证书链。");var signerPointer=WTHelperGetProvSignerFromChain(provider,0,false,0);if(signerPointer==IntPtr.Zero)throw new InvalidDataException("无法读取已验证的组件签名者。");var signer=(ProviderSigner)Marshal.PtrToStructure(signerPointer,typeof(ProviderSigner));if(signer.Count==0||signer.Chain==IntPtr.Zero)throw new InvalidDataException("组件签名证书链为空。");var certificate=(ProviderCertificate)Marshal.PtrToStructure(signer.Chain,typeof(ProviderCertificate));using(var cert=new X509Certificate2(certificate.Certificate))if(!matches(cert))throw new InvalidDataException("签名发布者不是 "+publisher+"："+path);}finally{data.Action=2;WinVerifyTrust(new IntPtr(-1),ref action,ref data);Marshal.DestroyStructure(pointer,typeof(TrustFile));Marshal.FreeHGlobal(pointer);}
     }
 }
 internal static class NativeJunction {
@@ -92,7 +94,33 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
     void Stopped(){if(services.Processes.List(paths,services.Desktop.Discover()).Count>0)throw new InvalidOperationException("应用仍在运行或已重新启动，请保存工作并退出后重试。");}
     internal string NativeCli(OfficialDesktop app){Health(app);var root=Path.Combine(app.Install,"app","resources");foreach(var name in new[]{"codex.exe","codex-code-mode-host.exe","codex-command-runner.exe","codex-windows-sandbox-setup.exe"}){var path=Path.Combine(root,name);if(!File.Exists(path))throw new FileNotFoundException("桌面原生 CLI 组件缺失。",path);Signature(path);}return Path.Combine(root,"codex.exe");}
     NativeCommandResult Command(string file,string[] args,int timeout){var result=services.Commands.Run(file,args,null,timeout);if(!String.IsNullOrWhiteSpace(result.Output))log(result.Output.Trim());if(!String.IsNullOrWhiteSpace(result.Error))log(result.Error.Trim());return result;}
-    internal bool DesktopUpdateAvailable(){var winget=FindExecutable("winget.exe");if(winget==null)throw new FileNotFoundException("找不到 winget，请使用微软商店更新。");var available=Command(winget,new[]{"upgrade","--source","msstore","--accept-source-agreements","--disable-interactivity"},60000);if(available.TimedOut||available.ExitCode!=0&&unchecked((uint)available.ExitCode)!=0x8a15002b)throw new IOException("桌面版更新清单未能取得，未执行更新；退出码："+available.ExitCode);return Regex.IsMatch(available.Output??"",@"(?<![A-Za-z0-9])9PLM9XGG6VKS(?![A-Za-z0-9])");}
+    internal const string DesktopVersionManifest="https://persistent.oaistatic.com/codex-app-prod/windows-store-update.json";
+    public bool DesktopInstallerUpdateAvailable(OfficialDesktop desktop){
+        Version published;
+        try{published=ReadPublishedDesktopVersion(services.Downloads);}
+        catch(IOException ex){
+            log("OpenAI 版本清单暂不可用，尝试微软商店查询："+ex.Message);
+            return DesktopUpdateAvailable();
+        }
+        log("OpenAI 公布的 Windows 桌面版本："+published+"；本机版本："+desktop.Version+"。");
+        return published>new Version(desktop.Version);
+    }
+    internal static Version ReadPublishedDesktopVersion(INativeDownloads downloads){
+        Version published=null;
+        downloads.Text(DesktopVersionManifest,body=>TryDesktopVersion(body,out published));
+        return published;
+    }
+    static bool TryDesktopVersion(string body,out Version version){
+        version=null;
+        Dictionary<string,object> manifest;
+        try{manifest=Core.ReadJson(body);}
+        catch(ArgumentException){return false;}
+        catch(InvalidOperationException){return false;}
+        return Core.Value(manifest,"schemaVersion","")=="1"&&Core.Value(manifest,"storeProductId","")=="9PLM9XGG6VKS"
+            &&Core.Value(manifest,"packageIdentity","")=="OpenAI.Codex"
+            &&Version.TryParse(Core.Value(manifest,"buildVersion",""),out version)&&version.Revision>=0;
+    }
+    public bool DesktopUpdateAvailable(){var winget=FindExecutable("winget.exe");if(winget==null)throw new FileNotFoundException("找不到 winget，可在 CLI 管理中使用官网安装器。");var available=Command(winget,new[]{"upgrade","--source","msstore","--accept-source-agreements","--disable-interactivity"},60000);var status=(available.Output??"")+"\n"+(available.Error??"");if(available.TimedOut||available.ExitCode!=0&&unchecked((uint)available.ExitCode)!=0x8a15002b||Regex.IsMatch(status,"找不到与输入条件匹配的已安装程序包|No installed package found matching input criteria",RegexOptions.IgnoreCase))throw new IOException("微软商店未能确认桌面版更新，可在 CLI 管理中使用官网安装器。退出码："+available.ExitCode);return Regex.IsMatch(available.Output??"",@"(?<![A-Za-z0-9])9PLM9XGG6VKS(?![A-Za-z0-9])");}
     internal bool OfficialUpdateRequired(bool onlyIfMissing){string installed=null;try{installed=Package(Current);}catch(IOException){}if(onlyIfMissing&&installed!=null)return false;string data;try{data=services.Downloads.Text("https://releases.openai.com/codex/channels/latest",ValidRelease);}catch{data=services.Downloads.Text("https://api.github.com/repos/openai/codex/releases/latest",ValidRelease);}var release=Core.ReadJson(data);return installed==null||CompareCliVersions(installed,Core.Value(release,"tag_name","").Replace("rust-v",""))<0;}
     public void DesktopUpdate(){
         var before=services.Desktop.Discover();var winget=FindExecutable("winget.exe");

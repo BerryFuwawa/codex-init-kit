@@ -291,7 +291,10 @@ public static class InitializationFlowTests {
         }finally{Set(window,"busy",false);window.Close();Directory.Delete(root,true);SynchronizationContext.SetSynchronizationContext(previous);}
     }
     static void VerifyDesktopUpdateDefersInitialization() {
+        var previous=SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         var window=new MainWindow(true){Left=-20000,Top=-20000,Opacity=0,ShowInTaskbar=false};
+        var log=Path.Combine(Path.GetTempPath(),"CodexKit-upgrade-ui-"+Guid.NewGuid().ToString("N")+".log");
         window.Show();
         try {
             int notices=0,closePrompts=0,workers=0;
@@ -300,20 +303,70 @@ public static class InitializationFlowTests {
                 {"processes",new object[]{new Dictionary<string,object>{{"Id",123},{"Started","639298120645079230"}}}}
             });
             window.PresentAppCloseDialog=dialog=>{closePrompts++;dialog.Close();return false;};
-            window.StartOperation=(op,id,drive,port,guard,options)=>{workers++;throw new InvalidOperationException("unexpected worker");};
+            window.OperationLogPath=id=>log;
+            window.StartOperation=(op,id,drive,port,guard,options)=>{
+                workers++;
+                Assert(op=="initialize"&&!Convert.ToBoolean(options["allowCloseRunningApp"])&&Convert.ToBoolean(options["deferDesktopComponents"]),"Updating ChatGPT was marked for closure");
+                File.WriteAllText(log,"@@INIT_RESULT@@{\"state\":\"partial\",\"summary\":\"基础配置已保存\",\"desktopUpdatePending\":true,\"steps\":[{\"stageId\":\"desktop\",\"state\":\"incomplete\"}]}\r\n");
+                return Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /c exit /b 2"){UseShellExecute=false,CreateNoWindow=true});
+            };
             window.PresentInitializationDialog=dialog=>{
                 notices++;
                 Assert(dialog.Title=="Codex 正在升级"&&dialog.Owner==window,"Upgrade notice was not owned by Init Kit");
                 var panel=(Grid)((Border)dialog.Content).Child;
                 var body=(TextBlock)panel.Children.OfType<ScrollViewer>().Single().Content;
-                Assert(body.Text.Contains("左下角")&&body.Text.Contains("完成后"),"Upgrade notice did not tell the user where to continue");
+                Assert(body.Text.Contains("左下角")&&body.Text.Contains("安装器里点「更新」")&&body.Text.Contains("完成后"),"Upgrade notice did not explain how to finish an update loop");
+                Assert(Descendants<Button>(panel).Any(button=>Equals(button.Content,"更新桌面版原生CLI")),"Upgrade notice lost the official installer");
                 dialog.Close();
             };
             Set(window,"wizard",1);Navigate(window,"初始化");
             Pump((Task)Call(window,"BeginInitialization"));
-            Assert(notices==1&&closePrompts==0&&workers==0,"Pending upgrade did not stop initialization before close approval");
-            Assert((int)Field(window,"wizard")==1&&!(bool)Field(window,"busy"),"The confirmation page was not retained");
-        } finally {window.Close();}
+            Assert(notices==1&&closePrompts==0&&workers==1,"Pending upgrade stopped independent configuration or requested app closure");
+            Assert((int)Field(window,"wizard")==2&&!(bool)Field(window,"busy"),"The results page was not retained");
+            Navigate(window,"CLI 管理");
+            var installer=Descendants<Button>(window).Single(button=>Equals(button.Content,"更新桌面版原生CLI"));
+            window.PresentInitializationDialog=dialog=>{
+                Assert(dialog.Title=="更新 ChatGPT 桌面版"&&Descendants<Button>((DependencyObject)dialog.Content).Any(button=>Equals(button.Content,"重新检查")&&!button.IsEnabled),"Installer must open with a disabled version check until starting");
+                dialog.Close();
+            };
+            Click(installer);
+        } finally {window.Close();SynchronizationContext.SetSynchronizationContext(previous);File.Delete(log);}
+    }
+    static void VerifyLastDesktopUpdateReplacesLaunch(){
+        using(var s=new Scenario(2)){
+            int dialogs=0,launches=0;
+            s.Window.LaunchCodexDesktop=()=>launches++;
+            s.Window.PresentInitializationDialog=dialog=>{
+                dialogs++;
+                Assert(dialog.Title=="更新 ChatGPT 桌面版"&&!Descendants<Button>((DependencyObject)dialog.Content).Any(b=>Equals(b.Content,"启动 Codex")),"Desktop update must replace the normal launch prompt");
+                var confirmed=new OfficialDesktopInstaller.Result(true,"ChatGPT 已更新 · 26.1.0.0 → 26.2.0.0");
+                ((Task)Call(s.Window,"FinishInitializationDesktopUpdate",confirmed,System.Threading.CancellationToken.None)).GetAwaiter().GetResult();
+                var panel=(Grid)((Border)dialog.Content).Child;
+                var buttons=Descendants<Button>(panel).ToArray();
+                var check=buttons.Single(b=>Equals(b.Content,"重新检查"));
+                var browser=buttons.Single(b=>Equals(b.Content,"用浏览器下载"));
+                var close=buttons.Single(b=>Equals(b.Content,"关闭"));
+                Call(s.Window,"ShowOfficialDesktopInstallerCompletion",dialog,check,browser,close,true);
+                var heading=panel.Children.OfType<TextBlock>().Single();
+                Assert(dialog.Title=="初始化与更新已完成"&&heading.Text==dialog.Title&&check.Visibility==Visibility.Collapsed
+                    &&browser.Visibility==Visibility.Collapsed&&close.Visibility==Visibility.Visible&&close.IsDefault,"Successful update retained a running title or retry controls: "+dialog.Title+" / "+heading.Text);
+                Set(s.Window,"initializationState","partial");
+                Call(s.Window,"ShowOfficialDesktopInstallerCompletion",dialog,check,browser,close,true);
+                Assert(dialog.Title=="桌面版已更新，部分项目待处理","Partial initialization showed a complete title");
+                Set(s.Window,"initializationState","complete");
+                dialog.Close();
+            };
+            var stages=((InitializationProgress)Field(s.Window,"initializationProgress")).Stages;
+            var steps=stages.Select(stage=>new{stageId=stage.Id,state=stage.Id=="desktop"?"incomplete":"complete"}).ToArray();
+            s.Complete("@@INIT_RESULT@@"+Core.Json.Serialize(new{state="partial",summary="发现新版",desktopInstallerVersion="26.1.0.0",steps=steps})+"\r\n");
+            Assert(dialogs==1&&launches==0&&stages.Single(x=>x.Id=="desktop").State=="complete","Verified desktop update did not finish its stage or launched ChatGPT again");
+        }
+        using(var s=new Scenario(2)){
+            s.Window.PresentInitializationDialog=dialog=>dialog.Close();
+            s.Complete("@@INIT_RESULT@@{\"state\":\"partial\",\"summary\":\"配置已保存\",\"desktopInstallerVersion\":\"26.1.0.0\",\"steps\":[{\"stageId\":\"base\",\"state\":\"complete\"},{\"stageId\":\"desktop\",\"state\":\"incomplete\"}]}\r\n");
+            var stages=((InitializationProgress)Field(s.Window,"initializationProgress")).Stages;
+            Assert(stages.Single(x=>x.Id=="base").State=="complete"&&stages.Single(x=>x.Id=="desktop").State=="incomplete","Closing the installer changed completed configuration or reported success");
+        }
     }
     static void VerifyDialogEdges(Window dialog){
         var card=(FrameworkElement)dialog.Content;
@@ -467,7 +520,7 @@ public static class InitializationFlowTests {
         VerifyOutcome(1,"CLI 管理",Fixture("failed","重建配置：未完成"),"初始化未完成","重建配置：未完成");
         VerifyOutcome(1,"日志","模拟运行日志\r\n","初始化未完成","请查看下方日志");
         VerifyReadingPosition();VerifyAuthorizationCancellation();VerifyCliDetectionFromStatus();
-        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);VerifyDesktopUpdateDefersInitialization();
+        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);VerifyDesktopUpdateDefersInitialization();VerifyLastDesktopUpdateReplacesLaunch();
         VerifyInitializationGroups();VerifyWorkRulePreferences();VerifyCliSelectionIsInitializationOnly();VerifyInitializationDesignPreview();VerifyButtonShadows();
     }
 }
