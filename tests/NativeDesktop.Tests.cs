@@ -159,6 +159,28 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("更新预检网络失败不阻止其他重试",()=>{var f=new Fixture();f.AddDesktop(42,500);f.Commands.Mode="network";var s=Settings();s["retryStages"]="desktop,official";var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));Assert(!Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0&&f.Log.Count(x=>x.Contains("更新预检未完成"))==2,"network failure interrupted retry or requested close");f.Fail="desktop";Assert(f.Run(s,false)==2&&f.Trace.Contains("official"),"independent retry did not continue");});
         Check("健康组件仍在完整初始化前确认关闭",()=>{var f=new Fixture();var s=Settings();var o=NativeDesktopWorkflow.Options(s,10808);new NativeCua(f.P,f.Services).Run(true,Path.Combine(root,"healthy-running-cua"));var repair=new NativeDesktopBrowser(f.P,f.Services,f.Log.Add);repair.Repair();f.AddDesktop(42,500);repair.Repair();var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(((System.Collections.IList)pre["processes"]).Count==2&&Convert.ToInt32(pre["runningCount"])==2&&Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0,"full initialization missing close confirmation");});
         Check("必要文件替换才出现关闭原因",()=>{var f=new Fixture();f.AddDesktop(42,500);var s=Settings();s["cuaRepair"]=true;var o=NativeDesktopWorkflow.Options(s,10808);var pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(Convert.ToBoolean(pre["requiresClose"])&&((System.Collections.IList)pre["processes"]).Count==2&&Core.Json.Serialize(pre).Contains("中断"),"missing close impact");s["retryStages"]="cli";pre=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,o,s)));Assert(!Convert.ToBoolean(pre["requiresClose"])&&f.Process.Requested==0,"unrelated retry closes app");});
+        Check("Codex 升级时在确认关闭前暂停初始化",()=>{
+            var f=new Fixture();f.AddDesktop(42,500);
+            var settings=Settings();settings["allowCloseRunningApp"]=true;settings["closeApprovedProcesses"]="42:500,100042:500";
+            var options=NativeDesktopWorkflow.Options(settings,10808);
+            var report=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,options,settings,app=>true)));
+            Assert((bool)report["desktopUpdatePending"]&&!(bool)report["requiresClose"]&&((System.Collections.IList)report["processes"]).Count==0,"Upgrade requested app closure");
+            var workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,f,f.Log.Add,app=>true);
+            Assert(workflow.Run(options,false)==1&&(bool)f.Result()["desktopUpdatePending"]&&f.Process.Requested==0&&f.Trace.Count==0
+                &&NativeData.Read(f.P.Config)=="# old-config\n","Upgrade arriving after preflight did not block the worker");
+            settings["allowCloseRunningApp"]=false;settings["retryStages"]="playwright";settings["playwrightCli"]=true;
+            workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,f,f.Log.Add,app=>true);
+            Assert(workflow.Run(NativeDesktopWorkflow.Options(settings,10808),false)==0&&f.Trace.Contains("playwright")&&f.Process.Requested==0,"Upgrade blocked a retry that does not need the desktop package");
+        });
+        Check("只采用 Codex 的商店升级记录",()=>{
+            var installed=new Version("26.1201.5006.0");
+            const string marker="[Telemetry]: StateTransition :: ProductId = 9PLM9XGG6VKS ";
+            Assert(NativeStoreUpdate.TransitionPending(marker+"PrevState = Pending NewState = Working",installed)==true,"missing download state");
+            Assert(NativeStoreUpdate.TransitionPending(marker+"ContentId = OpenAI.Codex_26.1209.2433.0_x64__2p2nqsd0c76g0 NewState = BlockedOnUser",installed)==true,"missing waiting-to-install state");
+            Assert(NativeStoreUpdate.TransitionPending(marker+"NewState = Completed",installed)==false,"completed update blocked initialization");
+            Assert(NativeStoreUpdate.TransitionPending(marker+"ContentId = OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0 NewState = BlockedOnUser",installed)==false,"already installed update blocked initialization");
+            Assert(NativeStoreUpdate.TransitionPending("[Telemetry]: StateTransition :: ProductId = unrelated NewState = Working",installed)==null,"other app blocked initialization");
+        });
         Check("CLI模式相同不更改路径或关闭",()=>{var f=new Fixture();var c=f.Component();MakePackage(c.Current);f.AddDesktop(42,500);var before=Core.Json.Serialize(f.Registry.V);c.SelectCli("official-standalone");Assert(Core.Json.Serialize(f.Registry.V)==before&&!File.Exists(c.StateFile)&&f.Process.Requested==0,"unchanged CLI touched");});
         Check("本机凭证规则使用实际工作区并可关闭",()=>{
             var f=new Fixture();

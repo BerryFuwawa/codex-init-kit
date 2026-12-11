@@ -290,6 +290,31 @@ public static class InitializationFlowTests {
             Assert(!((Dictionary<string,object>)Call(window,"Options")).ContainsKey("allowCloseRunningApp"),"Preflight kept closure consent");
         }finally{Set(window,"busy",false);window.Close();Directory.Delete(root,true);SynchronizationContext.SetSynchronizationContext(previous);}
     }
+    static void VerifyDesktopUpdateDefersInitialization() {
+        var window=new MainWindow(true){Left=-20000,Top=-20000,Opacity=0,ShowInTaskbar=false};
+        window.Show();
+        try {
+            int notices=0,closePrompts=0,workers=0;
+            window.InitializationPreflight=()=>Task.FromResult(new Dictionary<string,object>{
+                {"desktopUpdatePending",true},
+                {"processes",new object[]{new Dictionary<string,object>{{"Id",123},{"Started","639298120645079230"}}}}
+            });
+            window.PresentAppCloseDialog=dialog=>{closePrompts++;dialog.Close();return false;};
+            window.StartOperation=(op,id,drive,port,guard,options)=>{workers++;throw new InvalidOperationException("unexpected worker");};
+            window.PresentInitializationDialog=dialog=>{
+                notices++;
+                Assert(dialog.Title=="Codex 正在升级"&&dialog.Owner==window,"Upgrade notice was not owned by Init Kit");
+                var panel=(Grid)((Border)dialog.Content).Child;
+                var body=(TextBlock)panel.Children.OfType<ScrollViewer>().Single().Content;
+                Assert(body.Text.Contains("左下角")&&body.Text.Contains("完成后"),"Upgrade notice did not tell the user where to continue");
+                dialog.Close();
+            };
+            Set(window,"wizard",1);Navigate(window,"初始化");
+            Pump((Task)Call(window,"BeginInitialization"));
+            Assert(notices==1&&closePrompts==0&&workers==0,"Pending upgrade did not stop initialization before close approval");
+            Assert((int)Field(window,"wizard")==1&&!(bool)Field(window,"busy"),"The confirmation page was not retained");
+        } finally {window.Close();}
+    }
     static void VerifyDialogEdges(Window dialog){
         var card=(FrameworkElement)dialog.Content;
         int width=(int)Math.Ceiling(dialog.ActualWidth),height=(int)Math.Ceiling(dialog.ActualHeight);
@@ -442,7 +467,7 @@ public static class InitializationFlowTests {
         VerifyOutcome(1,"CLI 管理",Fixture("failed","重建配置：未完成"),"初始化未完成","重建配置：未完成");
         VerifyOutcome(1,"日志","模拟运行日志\r\n","初始化未完成","请查看下方日志");
         VerifyReadingPosition();VerifyAuthorizationCancellation();VerifyCliDetectionFromStatus();
-        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);
+        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);VerifyDesktopUpdateDefersInitialization();
         VerifyInitializationGroups();VerifyWorkRulePreferences();VerifyCliSelectionIsInitializationOnly();VerifyInitializationDesignPreview();VerifyButtonShadows();
     }
 }

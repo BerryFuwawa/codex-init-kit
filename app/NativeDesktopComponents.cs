@@ -16,7 +16,34 @@ using CodexKit.Native;
 
 namespace CodexKit {
 internal static class NativePackageHealth {
-    internal static void Verify(OfficialDesktop app){try{var managerType=Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime",true);var manager=Activator.CreateInstance(managerType);var package=managerType.GetMethod("FindPackageForUser",new[]{typeof(string),typeof(string)}).Invoke(manager,new object[]{WindowsIdentity.GetCurrent().User.Value,app.FullName});if(package==null)throw new IOException("当前用户的官方桌面包已不可用。");if(Convert.ToString(package.GetType().GetProperty("SignatureKind").GetValue(package,null))!="Store")throw new IOException("桌面应用不是支持的 Microsoft Store 官方渠道，未切换安装通道。");var status=package.GetType().GetProperty("Status").GetValue(package,null);if(!(bool)status.GetType().GetMethod("VerifyIsOK").Invoke(status,null))throw new IOException("桌面包正在更新、等待修复或尚不可用，依赖修复已暂停。");}catch(System.Reflection.TargetInvocationException ex){throw new IOException("无法确认桌面包已完成更新："+ex.GetBaseException().Message,ex);} }
+    internal const string UpgradeTitle="Codex 正在升级";
+    internal const string UpgradeInstructions="请查看 Codex 客户端左下角的升级提示。升级完成后，再使用 Init Kit 初始化。";
+    static object ReadStatus(OfficialDesktop app){
+        var managerType=Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime",true);
+        var manager=Activator.CreateInstance(managerType);
+        var package=managerType.GetMethod("FindPackageForUser",new[]{typeof(string),typeof(string)}).Invoke(manager,new object[]{WindowsIdentity.GetCurrent().User.Value,app.FullName});
+        if(package==null)throw new IOException("当前用户的官方桌面包已不可用。");
+        if(Convert.ToString(package.GetType().GetProperty("SignatureKind").GetValue(package,null))!="Store")
+            throw new IOException("桌面应用不是支持的 Microsoft Store 官方渠道，未切换安装通道。");
+        return package.GetType().GetProperty("Status").GetValue(package,null);
+    }
+    static bool IsHealthy(object status){return (bool)status.GetType().GetMethod("VerifyIsOK").Invoke(status,null);}
+    static bool Flag(object status,string name){return (bool)status.GetType().GetProperty(name).GetValue(status,null);}
+    internal static void Verify(OfficialDesktop app){
+        try{if(!IsHealthy(ReadStatus(app)))throw new IOException("桌面包正在更新、等待修复或尚不可用，依赖修复已暂停。");}
+        catch(System.Reflection.TargetInvocationException ex){throw new IOException("无法确认桌面包已完成更新："+ex.GetBaseException().Message,ex);}
+    }
+    internal static bool UpdatePending(OfficialDesktop app){
+        if(app==null)return false;
+        try{
+            var status=ReadStatus(app);
+            if(IsHealthy(status))return false;
+            if(new[]{"Modified","Tampered","NeedsRemediation","LicenseIssue","Disabled","DependencyIssue","DataOffline","PackageOffline"}.Any(name=>Flag(status,name)))return false;
+            if(Flag(status,"DeploymentInProgress")||Flag(status,"Servicing"))return true;
+            return NativeStoreUpdate.IsPending(new Version(app.Version));
+        }catch(IOException){return false;}
+        catch(System.Reflection.TargetInvocationException){return false;}
+    }
 }
 internal static class NativeOfficialSignature {
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]struct TrustFile {public uint Size;[MarshalAs(UnmanagedType.LPWStr)]public string Path;public IntPtr Handle,Subject;}

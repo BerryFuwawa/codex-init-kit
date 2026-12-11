@@ -247,7 +247,13 @@ public partial class MainWindow : Window {
         Closing+=(s,e)=>{if(busy){e.Cancel=true; MessageBox.Show(this,"操作正在执行，请等待结果后再关闭窗口。","正在执行",MessageBoxButton.OK,MessageBoxImage.Information);}};
         if(initializationDesignPreview){banner.Text="界面预览 · 不会执行初始化";updateStatus.Text="";GoToConfigurationStep(FeaturesStep);}
         else Navigate("概览");
-        Loaded+=async(s,e)=>{if(!preview) await Task.WhenAll(RunOperation("status","读取当前状态",false,null,null,true),CheckUpdates(true));};
+        Loaded+=async(s,e)=>{
+            if(preview)return;
+            var updateCheck=CheckUpdates(true);
+            await RunOperation("status","读取当前状态",false,null,null,true);
+            if(receivedStatus&&IsDesktopUpdatePending(status))ShowDesktopUpdateNotice();
+            await updateCheck;
+        };
     }
     static Brush B(string hex) { return MorandiTheme.Legacy(hex); }
     void LoadCurrentProxyPort() {
@@ -541,6 +547,15 @@ public partial class MainWindow : Window {
         finally{finished=true;IsEnabled=true;dialog.Close();}
     }
     bool allowInitializationCloseDeferral;
+    bool initializationDesktopUpdatePending;
+    static bool IsDesktopUpdatePending(Dictionary<string,object> report){
+        object value;
+        return report!=null&&report.TryGetValue("desktopUpdatePending",out value)&&value is bool&&(bool)value;
+    }
+    void ShowDesktopUpdateNotice(){
+        banner.Text=NativePackageHealth.UpgradeTitle;
+        PresentResultDialog(CreateActionDialog(NativePackageHealth.UpgradeTitle,NativePackageHealth.UpgradeInstructions,false));
+    }
     Window CreateAppCloseDialog(int count) {
         var dialog=CreateActionDialog("关闭 ChatGPT／Codex","初始化会直接强制结束本次已识别并授权的 Codex 桌面及关联进程，并确认它们退出。\n\n这会中断当前桌面中的全部对话和 Work 连接，请先保存工作。\n\n本次将保留现有资料和连接设置。未结束的远程请求可能在恢复连接后继续执行。"+(allowInitializationCloseDeferral?"\n\n"+initializationCloseImpact:""),true);
         var accept=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Convert.ToString(b.Content)=="确认并继续");accept.Content="关闭并继续";
@@ -555,19 +570,22 @@ public partial class MainWindow : Window {
         try {
             options=pendingInitializationRetry??Options();pendingInitializationRetry=null;initializationRequest=new InitializationRequest(options.ContainsKey("retryContext")?lastInitializationDrive:Drive(),options.ContainsKey("retryContext")?lastInitializationPort:Port(),options.ContainsKey("retryContext")?lastInitializationGuard:guard.IsChecked==true,options);UpdateBusyControls();allowInitializationCloseDeferral=Core.Value(options,"retryStages","").Length>0;options.Remove("allowCloseRunningApp");options.Remove("closeApprovedProcesses");initializationSummary="";initializationState="";initializationProgress.Reset(options,initializationRequest.Guard);initializationProgress.Apply(new Dictionary<string,object>{{"stageId","preflight"},{"state","running"},{"detail","正在检查应用状态"}});
             var report=await CheckInitializationWithWait(options);
-            object value;if(!report.TryGetValue("processes",out value)||!(value is System.Collections.IList))throw new InvalidDataException("初始化进程检查结果无效，请重试。");
-            initializationCloseImpact="";object reasonValues;if(report.TryGetValue("reasons",out reasonValues)&&reasonValues is System.Collections.IEnumerable)initializationCloseImpact=String.Join("\n",((System.Collections.IEnumerable)reasonValues).Cast<object>().Select(Convert.ToString));
-            int count=((System.Collections.IList)value).Count;
-            if(count>0){
-                var dialog=CreateAppCloseDialog(count);
-                allowClose=(PresentAppCloseDialog==null?dialog.ShowDialog():PresentAppCloseDialog(dialog))==true;
-                if(allowClose){
-                    var entries=((System.Collections.IList)value).Cast<Dictionary<string,object>>();
-                    options["closeApprovedProcesses"]=String.Join(",",entries.Select(entry=>Core.Value(entry,"Id","")+":"+Core.Value(entry,"Started","")));
+            if(IsDesktopUpdatePending(report))ShowDesktopUpdateNotice();
+            else {
+                object value;if(!report.TryGetValue("processes",out value)||!(value is System.Collections.IList))throw new InvalidDataException("初始化进程检查结果无效，请重试。");
+                initializationCloseImpact="";object reasonValues;if(report.TryGetValue("reasons",out reasonValues)&&reasonValues is System.Collections.IEnumerable)initializationCloseImpact=String.Join("\n",((System.Collections.IEnumerable)reasonValues).Cast<object>().Select(Convert.ToString));
+                int count=((System.Collections.IList)value).Count;
+                if(count>0){
+                    var dialog=CreateAppCloseDialog(count);
+                    allowClose=(PresentAppCloseDialog==null?dialog.ShowDialog():PresentAppCloseDialog(dialog))==true;
+                    if(allowClose){
+                        var entries=((System.Collections.IList)value).Cast<Dictionary<string,object>>();
+                        options["closeApprovedProcesses"]=String.Join(",",entries.Select(entry=>Core.Value(entry,"Id","")+":"+Core.Value(entry,"Started","")));
+                    }
                 }
+                proceed=count==0||allowClose||(allowInitializationCloseDeferral&&deferInitializationClose);
+                if(!proceed)banner.Text="已取消本次初始化，配置尚未修改。";
             }
-            proceed=count==0||allowClose||(allowInitializationCloseDeferral&&deferInitializationClose);
-            if(!proceed)banner.Text="已取消本次初始化，配置尚未修改。";
         } catch(Exception ex){if(preview){banner.Text=DesktopLocalization.ExceptionText(ex);}else Error(ex);}
         finally {busy=false;activeOperation="";UpdateBusyControls();}
         if(!proceed){initializationRequest=null;wizard=1;Navigate("初始化");return;}
@@ -795,7 +813,7 @@ public partial class MainWindow : Window {
         if(browserToolsPreview){banner.Text="浏览器工具预览 · 可在初始化中体验新流程";return;}
         if(busy){banner.Text="请等待当前操作完成。";return;}
         var refreshStatus=false;var initialize=op=="initialize";var showInitializationResult=false;var initCancelled=false;var initBrowserRepair=false;var initExitCode=1;var initError="";
-        if(initialize){initializationSummary="";initializationState="";progressReadLine=-1;}
+        if(initialize){initializationSummary="";initializationState="";initializationDesktopUpdatePending=false;progressReadLine=-1;}
         try {
             var configOperation=op=="config-check"||op=="config-cleanup";var coreOperation=op=="desktop-core-check"||op=="desktop-core-repair";
             var localOperation=LocalOperation(op);
@@ -867,7 +885,7 @@ public partial class MainWindow : Window {
         rawLogText=text;renderedComplete=logInputComplete;var display=new StringBuilder();var diagnostic=new StringBuilder();var lines=text.Split('\n');for(int index=0;index<lines.Length;index++) {var line=lines[index];if(!logInputComplete&&index==lines.Length-1&&!text.EndsWith("\n"))break;
             if(line.StartsWith("@@NETWORK_RESULT@@")){try{var networkResult=Core.ReadJson(line.Substring("@@NETWORK_RESULT@@".Length).Trim());modelNetworkReport=networkResult;display.AppendLine(Core.Value(networkResult,"summary","模型线路检查结果已更新"));}catch{display.AppendLine("模型线路检查结果无法读取，请查看原始日志。");}}
             else if(line.StartsWith("@@BROWSER@@")){try{browserReport=Core.ReadJson(line.Substring(11).Trim());foreach(var item in new[]{new[]{"integrity","组件完整性"}})display.AppendLine(item[1]+"："+DesktopLocalization.TranslateText(Core.Value(browserReport,item[0],"未检查")));}catch{display.AppendLine("浏览器结果无法读取。");}}
-            else if(line.StartsWith("@@INIT_RESULT@@")){try{var result=Core.ReadJson(line.Substring(15).Trim());initializationSummary=DesktopLocalization.TranslateText(Core.Value(result,"summary",""),true);if(index>progressReadLine){initializationProgress.Finish(result);object stepValues;if(result.TryGetValue("steps",out stepValues)&&stepValues is System.Collections.IEnumerable)incompleteInitializationStages=((System.Collections.IEnumerable)stepValues).Cast<object>().OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();initializationState=Core.Value(result,"state","failed");progressReadLine=index;}display.AppendLine(initializationSummary);}catch{display.AppendLine("初始化结果无法读取。");}}
+            else if(line.StartsWith("@@INIT_RESULT@@")){try{var result=Core.ReadJson(line.Substring(15).Trim());initializationSummary=DesktopLocalization.TranslateText(Core.Value(result,"summary",""),true);if(index>progressReadLine){initializationProgress.Finish(result);initializationDesktopUpdatePending=IsDesktopUpdatePending(result);object stepValues;if(result.TryGetValue("steps",out stepValues)&&stepValues is System.Collections.IEnumerable)incompleteInitializationStages=((System.Collections.IEnumerable)stepValues).Cast<object>().OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();initializationState=Core.Value(result,"state","failed");progressReadLine=index;}display.AppendLine(initializationSummary);}catch{display.AppendLine("初始化结果无法读取。");}}
             else if(line.TrimEnd('\r')=="@@CLI_AUTO_UPDATE@@1"||line.TrimEnd('\r')=="@@CLI_AUTO_UPDATE@@0"){bool enabled=line.TrimEnd().EndsWith("1"); SetOfficialCliAutoUpdateState(enabled);display.AppendLine(OfficialCliAutoUpdate.Label+(enabled?"已启用":"已停用"));}
             else if(line.StartsWith("@@CONFIG_COMPAT@@")){try{compatibilityAdvice=DesktopLocalization.TranslateText(Core.Value(Core.ReadJson(line.Substring(17).Trim()),"summary",""),true);}catch{display.AppendLine("配置检查结果无法读取，请查看详细日志。");}}
             else if(line.StartsWith("@@DESKTOP_CORE@@")){try{var report=Core.ReadJson(line.Substring("@@DESKTOP_CORE@@".Length).Trim());desktopCoreAdvice=DesktopLocalization.TranslateText(Core.Value(report,"summary",""),true)+"\n桌面版本："+Core.Value(report,"version","未检测")+"\n近期日志："+DesktopLocalization.TranslateText(Core.Value(report,"signal","未检查"))+"\n组件目录："+Core.Value(report,"target","未检测");display.AppendLine(desktopCoreAdvice);}catch{display.AppendLine("桌面启动检查结果无法读取，请查看详细日志。");}}
@@ -1028,6 +1046,7 @@ public partial class MainWindow : Window {
     }
     bool ShowInitializationResult(int exitCode,string error,bool cancelled,bool browserSelected) {
         if(preview&&!browserToolsPreview&&PresentInitializationDialog==null)return false;
+        if(initializationDesktopUpdatePending){ShowDesktopUpdateNotice();return false;}
         if(!playwrightRulesPending&&!cancelled&&exitCode==0&&initializationProgress.Stages.Any(stage=>stage.Id==NativeBrowserTools.PlaywrightStage&&stage.State=="complete")
             &&initializationProgress.Stages.All(stage=>stage.State=="complete"||stage.State=="skipped"))
             PresentResultDialog(CreatePlaywrightExtensionDialog());

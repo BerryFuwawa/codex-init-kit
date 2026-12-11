@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.4",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.4/CodexInitKit.exe",
-    "sha256":  "b5025a3b644aaf34fe7df7b01623e05cff88533329640e1f06c336872dd4425e",
-    "notes":  "Playwright 独立 Chrome 和 Edge 优先最小化启动，减少网页操作时窗口切到前台。"
+    "version":  "2.4.5",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.5/CodexInitKit.exe",
+    "sha256":  "866995f722b2f6af73812543ce8f50bbfdef3aeab7aef9cd81664bf987834769",
+    "notes":  "检测到 Codex 正在升级时，Init Kit 会暂停初始化，并提示查看 Codex 客户端左下角。升级完成后即可继续。"
 }
