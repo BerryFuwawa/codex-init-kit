@@ -8,9 +8,11 @@ using System.Text.RegularExpressions;
 using System.Collections.Generic;
 using System.Collections;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 using CodexKit.Native;
 
@@ -135,11 +137,67 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
         }catch(Exception){try{NativeCli(services.Desktop.Discover());}catch{safe=false;}log("提示：自动更新可能因网络或商店服务暂时不可用而失败，这种情况无需担心；你可以自行在微软商店或 Codex 内手动更新。本次自动更新未完成，请同时留意组件检查和重启提示。");throw;}
     }
     internal string FindExecutable(string name){foreach(var dir in (paths.SearchPath??"").Split(';')){if(String.IsNullOrWhiteSpace(dir))continue;var candidate=Path.Combine(dir.Trim('"'),name);if(File.Exists(candidate))return candidate;}var system=Path.Combine(Environment.SystemDirectory,name);return File.Exists(system)?system:null;}
-    internal string Package(string root){
-        foreach(var relative in new[]{"codex-package.json","codex-path/rg.exe"})if(!File.Exists(Path.Combine(root,relative.Replace('/',Path.DirectorySeparatorChar))))throw new FileNotFoundException("官方独立 CLI 组件缺失。",relative);
-        var manifest=NativeData.Json.Deserialize<Dictionary<string,object>>(NativeData.Read(Path.Combine(root,"codex-package.json")));if(manifest==null)throw new InvalidDataException("独立 CLI 清单无法读取。");
-        var executables=new List<string>{"bin/codex.exe","bin/codex-code-mode-host.exe","codex-resources/codex-command-runner.exe","codex-resources/codex-windows-sandbox-setup.exe"};if(Regex.IsMatch(NativeData.Read(Path.Combine(root,"codex-package.json")),"\"execServer\"\\s*:"))executables.Add("bin/codex-exec-server.exe");foreach(var relative in executables){var file=Path.Combine(root,relative.Replace('/',Path.DirectorySeparatorChar));if(!File.Exists(file))throw new FileNotFoundException("独立 CLI 组件缺失。",file);Signature(file);}
-        var result=Command(Path.Combine(root,"bin","codex.exe"),new[]{"--version"},30000);var match=Regex.Match(result.Output??"",@"codex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)");if(result.TimedOut||result.ExitCode!=0||!match.Success)throw new IOException("官方独立 CLI 版本运行验证未通过。");return match.Groups[1].Value;
+    const int CliProbeTimeout=30000;
+    const int NewCliProbeTimeout=120000;
+
+    // 只在本次任务的启动保护和 CLI 选择阶段复用已核验的当前入口。
+    Tuple<string,long,DateTime,DateTime>[] verifiedCurrentFiles;
+    string verifiedCurrentVersion;
+
+    static Tuple<string,long,DateTime,DateTime> ComponentInfo(string path){
+        var file=new FileInfo(NativePath.Io(path));
+        if(!file.Exists)throw new FileNotFoundException("官方独立 CLI 组件缺失。",path);
+        return Tuple.Create(file.FullName,file.Length,file.CreationTimeUtc,file.LastWriteTimeUtc);
+    }
+
+    internal string Package(string root,bool firstLaunch=false,bool reuseCurrent=false){
+        var manifestPath=Path.Combine(root,"codex-package.json");
+        var rgPath=Path.Combine(root,"codex-path","rg.exe");
+        if(!File.Exists(manifestPath)||!File.Exists(rgPath))throw new FileNotFoundException("官方独立 CLI 组件缺失。");
+        var manifest=NativeData.Json.Deserialize<Dictionary<string,object>>(NativeData.Read(manifestPath));
+        if(manifest==null)throw new InvalidDataException("独立 CLI 清单无法读取。");
+        var executables=new List<string>{@"bin\codex.exe",@"bin\codex-code-mode-host.exe",
+            @"codex-resources\codex-command-runner.exe",@"codex-resources\codex-windows-sandbox-setup.exe"};
+        if(manifest.ContainsKey("execServer"))executables.Add(@"bin\codex-exec-server.exe");
+        var current=String.Equals(root,Current,StringComparison.OrdinalIgnoreCase);
+        var target=current?NativeJunction.Resolve(root):root;
+        var files=executables.Concat(new[]{"codex-package.json",@"codex-path\rg.exe"})
+            .Select(name=>ComponentInfo(Path.Combine(target,name))).ToArray();
+        if(current){
+            if(reuseCurrent&&verifiedCurrentFiles!=null&&verifiedCurrentFiles.SequenceEqual(files))return verifiedCurrentVersion;
+            verifiedCurrentFiles=null;
+        }
+        try{
+            Parallel.ForEach(executables,new ParallelOptions{MaxDegreeOfParallelism=2},
+                relative=>Signature(Path.Combine(root,relative)));
+        }catch(AggregateException ex){
+            var errors=ex.Flatten().InnerExceptions;
+            if(errors.Count==1)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(errors[0]).Throw();
+            throw new InvalidDataException(String.Join("；",errors.Select(e=>e.Message)),ex);
+        }
+        var version=ProbeOfficialCli(Path.Combine(root,"bin","codex.exe"),firstLaunch);
+        if(current){
+            verifiedCurrentVersion=version;
+            verifiedCurrentFiles=files;
+        }
+        return version;
+    }
+
+    string ProbeOfficialCli(string executable,bool firstLaunch){
+        var timer=Stopwatch.StartNew();
+        if(firstLaunch)log("正在验证新版官方独立 CLI，首次启动可能需要一些时间。");
+        var result=Command(executable,new[]{"--version"},firstLaunch?NewCliProbeTimeout:CliProbeTimeout);
+        if(firstLaunch&&result.TimedOut){
+            log("新版官方独立 CLI 首次启动超时，正在用已解压的文件重试一次。");
+            result=Command(executable,new[]{"--version"},CliProbeTimeout);
+        }
+        var duration=timer.Elapsed.TotalSeconds.ToString("0.0")+" 秒";
+        if(result.TimedOut)throw new IOException("官方独立 CLI 版本检查超时，已用时 "+duration+"。");
+        if(result.ExitCode!=0)throw new IOException("官方独立 CLI 版本检查失败，退出码 "+result.ExitCode+"，用时 "+duration+"。");
+        var match=Regex.Match(result.Output??"",@"codex(?:-cli)?\s+(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.-]+)?)");
+        if(!match.Success)throw new IOException("未能读取官方独立 CLI 的版本号，用时 "+duration+"。");
+        if(firstLaunch)log("新版官方独立 CLI 启动验证通过，用时 "+duration+"。");
+        return match.Groups[1].Value;
     }
     public void OfficialCli(bool onlyIfMissing){
         Directory.CreateDirectory(Standalone);NativeData.NoLinks(Standalone);using(var installLock=new FileStream(NativePath.Io(Path.Combine(Standalone,"install.lock")),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))OfficialCliLocked(onlyIfMissing);
@@ -165,7 +223,10 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
             OfficialCliLocked(false,canReplace);
     }
     void OfficialCliLocked(bool onlyIfMissing,Func<bool> canReplace=null){
-        string installedVersion=null;try{installedVersion=Package(Current);}catch(Exception ex){log("本地独立 CLI 缺失或未通过完整性检查，需要准备："+ex.Message);}if(onlyIfMissing&&installedVersion!=null){log("官方独立 CLI 已就绪："+installedVersion+"；无需重复准备。");return;}
+        string installedVersion=null;
+        try{installedVersion=Package(Current,reuseCurrent:onlyIfMissing);}
+        catch(Exception ex){log("本地独立 CLI 缺失或未通过完整性检查，需要准备："+ex.Message);}
+        if(onlyIfMissing&&installedVersion!=null){log("官方独立 CLI 已就绪："+installedVersion+"；无需重复准备。");return;}
         string metadata;bool firstParty=true;try{metadata=services.Downloads.Text("https://releases.openai.com/codex/channels/latest",ValidRelease);}catch(Exception ex){log("OpenAI 官方下载源暂不可用，尝试官方 GitHub 发布："+ex.Message);firstParty=false;metadata=services.Downloads.Text("https://api.github.com/repos/openai/codex/releases/latest",ValidRelease);}
         var release=NativeData.Json.Deserialize<Dictionary<string,object>>(metadata);string version=Core.Value(release,"tag_name","").Replace("rust-v","");if(installedVersion!=null){int comparison=CompareCliVersions(installedVersion,version);if(comparison==0){log("官方独立 CLI 已是最新："+installedVersion+"；已核对官方发布，无需下载或替换。");return;}if(comparison>0){log("本地独立 CLI "+installedVersion+" 高于当前发布渠道 "+version+"，保留本地版本，不降级。");return;}log("发现官方独立 CLI 更新："+installedVersion+" → "+version+"。");}var assets=((IEnumerable)release["assets"]).Cast<Dictionary<string,object>>().ToArray();const string asset="codex-package-x86_64-pc-windows-msvc.tar.gz";var selected=assets.SingleOrDefault(x=>Core.Value(x,"name","")==asset);if(selected==null)throw new InvalidDataException("官方发布未提供支持的 Windows x64 完整包；未安装其他渠道。");string digest=Core.Value(selected,"digest","");if(!Regex.IsMatch(digest,@"^sha256:[a-fA-F0-9]{64}$"))throw new InvalidDataException("官方发布缺少软件包 SHA-256，已停止下载。");digest=digest.Substring(7).ToLowerInvariant();string github="https://github.com/openai/codex/releases/download/rust-v"+version+"/"+asset;string url=firstParty?"https://releases.openai.com/codex/releases/"+version+"/"+asset:github;
         if(canReplace==null)Stopped();else if(!canReplace())return;
@@ -173,13 +234,43 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
         try{
             Action<string> validate=p=>{if(NativeCua.Hash(p)!=digest)throw new InvalidDataException("官方独立 CLI 软件包 SHA-256 不符。");};try{services.Downloads.File(url,archive,validate);}catch{if(!firstParty)throw;services.Downloads.File(github,archive,validate);}
             var tar=FindExecutable("tar.exe");if(tar==null)throw new FileNotFoundException("找不到 Windows tar.exe，未解压或切换组件。");var listing=services.Commands.Run(tar,new[]{"-tzf",archive},null,60000);if(listing.TimedOut||listing.ExitCode!=0)throw new IOException("官方软件包目录无法读取。");ValidateArchive(listing.Output);
-            Directory.CreateDirectory(staging);var extract=Command(tar,new[]{"-xzf",archive,"-C",staging},300000);if(extract.TimedOut||extract.ExitCode!=0)throw new IOException("官方独立 CLI 解压未完成。");NativeTree.Read(staging);if(Package(staging)!=version)throw new InvalidDataException("下载版本与实际 CLI 版本不一致。");
-            if(canReplace==null)Stopped();else if(!canReplace())return;
-            Directory.Move(staging,target);
+            Directory.CreateDirectory(staging);
+            var extract=Command(tar,new[]{"-xzf",archive,"-C",staging},300000);
+            if(extract.TimedOut||extract.ExitCode!=0)throw new IOException("官方独立 CLI 解压未完成。");
+            NativeTree.ValidateStructure(staging);
+            if(Package(staging,firstLaunch:true)!=version)throw new InvalidDataException("下载版本与实际 CLI 版本不一致。");
+            for(int attempt=0;;attempt++){
+                if(canReplace==null)Stopped();else if(!canReplace())return;
+                try{Directory.Move(staging,target);break;}
+                catch(Exception ex){
+                    int error=ex.HResult&65535;
+                    bool busy=ex is UnauthorizedAccessException || (ex is IOException && (error==5||error==32||error==33));
+                    if(!busy||attempt>=6)throw;
+                    if(attempt==0)log("新版 CLI 目录暂时无法移动，正在重试。");
+                    System.Threading.Thread.Sleep(150<<attempt);
+                }
+            }
+            staging=target;
             if(Directory.Exists(Current)){if((File.GetAttributes(Current)&FileAttributes.ReparsePoint)!=0&&!NativeData.Inside(NativeJunction.Resolve(Current),releases))throw new IOException("当前独立 CLI 链接指向外部目录，未覆盖。");previous=Path.Combine(Standalone,".current-backup-"+Guid.NewGuid().ToString("N"));Directory.Move(Current,previous);}
-            try{NativeJunction.Create(Current,target);if(Package(Current)!=version)throw new IOException("切换后的独立 CLI 版本不一致。");}catch{if(Directory.Exists(Current))Directory.Delete(Current,false);if(previous!=null)Directory.Move(previous,Current);throw;}
+            // 入口可能已指向新版，只有成功恢复旧入口后才能清理该目录。
+            staging=null;
+            try{
+                NativeJunction.Create(Current,target);
+                if(Package(Current)!=version)throw new IOException("切换后的独立 CLI 版本不一致。");
+            }catch{
+                if(Directory.Exists(Current))Directory.Delete(Current,false);
+                if(previous!=null)Directory.Move(previous,Current);
+                staging=target;
+                throw;
+            }
             ConfigurationEffect.Record(changes,"official","独立 CLI 当前入口已更新为 "+version+"；文件与独立版本探针通过，未检查现有实例。");if(previous!=null)log("旧独立 CLI 入口已保留："+previous);log("官方独立 CLI 已准备："+version+"。未安装登录任务或改变 CLI 选择。");
-        }finally{if(File.Exists(archive))File.Delete(archive);if(Directory.Exists(staging)&&NativeData.Inside(staging,releases))Directory.Delete(staging,true);}
+        }finally{
+            try{
+                if(File.Exists(archive))File.Delete(archive);
+                if(staging!=null&&Directory.Exists(staging)&&NativeData.Inside(staging,releases))Directory.Delete(staging,true);
+            }catch(IOException ex){log("本次 CLI 更新的临时文件未能清理："+ex.Message);}
+             catch(UnauthorizedAccessException ex){log("本次 CLI 更新的临时文件未能清理："+ex.Message);}
+        }
     }
     internal static int CompareCliVersions(string first,string second){
         var pattern=@"^(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$";var a=Regex.Match(first,pattern);var b=Regex.Match(second,pattern);if(!a.Success||!b.Success)throw new InvalidDataException("无法比较官方独立 CLI 的版本，未替换现有组件。");for(int i=1;i<=3;i++){int result=Int32.Parse(a.Groups[i].Value).CompareTo(Int32.Parse(b.Groups[i].Value));if(result!=0)return result;}var preA=a.Groups[4].Value;var preB=b.Groups[4].Value;if(preA==preB)return 0;if(preA=="")return 1;if(preB=="")return -1;var partsA=preA.Split('.');var partsB=preB.Split('.');for(int i=0;i<Math.Min(partsA.Length,partsB.Length);i++){long numberA,numberB;bool numericA=Int64.TryParse(partsA[i],out numberA),numericB=Int64.TryParse(partsB[i],out numberB);int result=numericA&&numericB?numberA.CompareTo(numberB):numericA!=numericB?(numericA?-1:1):String.Compare(partsA[i],partsB[i],StringComparison.Ordinal);if(result!=0)return result;}return partsA.Length.CompareTo(partsB.Length);
@@ -189,7 +280,21 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
     internal bool ProtectionInstalled{get{try{return File.Exists(StateFile)&&Convert.ToBoolean(State().ContainsKey("Installed")?State()["Installed"]:false);}catch{return false;}}}
     Dictionary<string,object> State(){return File.Exists(StateFile)?NativeData.Json.Deserialize<Dictionary<string,object>>(NativeData.Read(StateFile)):new Dictionary<string,object>();}
     internal void ModeState(string mode,string cli){if(!File.Exists(StateFile))return;var state=State();state["ActiveMode"]=mode;state["ActiveCliPath"]=cli;state["LastModeReason"]="已核对保存的 CLI 路径；当前运行实例未核验";NativeData.Write(StateFile,NativeData.Json.Serialize(state));}
-    public void SelectCli(string mode){if(DetectCli()==mode){if(mode=="desktop-native")NativeCli(services.Desktop.Discover());else Package(Current);log("CLI 选择与现有设置一致，跳过切换；当前对话不中断。");return;}Stopped();if(mode=="desktop-native"){NativeCli(services.Desktop.Discover());services.Registry.Set("CODEX_CLI_PATH",new RegistryValueState{Exists=false});services.Registry.Set("CODEX_CODE_MODE_HOST_PATH",new RegistryValueState{Exists=false});ModeState("DesktopNativeProtected",null);}else{Package(Current);services.Registry.Set("CODEX_CLI_PATH",new RegistryValueState{Exists=true,Kind="String",Value=Path.Combine(Current,"bin","codex.exe")});services.Registry.Set("CODEX_CODE_MODE_HOST_PATH",new RegistryValueState{Exists=false});ModeState("OfficialCurrent",Path.Combine(Current,"bin","codex.exe"));}ConfigurationEffect.Record(changes,"cli",mode=="desktop-native"?"已移除用户 CLI 路径覆盖，保留机器级设置。":"用户 CLI 路径已指向官方独立组件，保留机器级设置。");}
+    public void SelectCli(string mode){
+        bool same=DetectCli()==mode;
+        if(!same)Stopped();
+        if(mode=="desktop-native")NativeCli(services.Desktop.Discover());
+        else Package(Current,reuseCurrent:true);
+        if(same){
+            log("CLI 选择与现有设置一致，跳过切换；当前对话不中断。");
+            return;
+        }
+        var cli=mode=="desktop-native"?null:Path.Combine(Current,"bin","codex.exe");
+        services.Registry.Set("CODEX_CLI_PATH",cli==null?new RegistryValueState{Exists=false}:new RegistryValueState{Exists=true,Kind="String",Value=cli});
+        services.Registry.Set("CODEX_CODE_MODE_HOST_PATH",new RegistryValueState{Exists=false});
+        ModeState(cli==null?"DesktopNativeProtected":"OfficialCurrent",cli);
+        ConfigurationEffect.Record(changes,"cli",cli==null?"已移除用户 CLI 路径覆盖，保留机器级设置。":"用户 CLI 路径已指向官方独立组件，保留机器级设置。");
+    }
     internal void RollbackStandaloneVersion(string root){
         if(DetectCli()!="official-standalone")throw new InvalidOperationException("只有当前已选用官方独立 CLI 时才能回滚它的版本。更换 CLI 类型请完成初始化。");
         if(!NativeData.Inside(root,Path.Combine(Standalone,"releases")))throw new IOException("回滚版本不在官方独立 CLI 缓存中。");
@@ -222,7 +327,7 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
         var taskFile=Path.Combine(GuardRoot,"native-task.xml");NativeData.WriteBytes(taskFile,TaskFileBytes(installed,WindowsIdentity.GetCurrent().User.Value));
         try{RegisterGuard(installed,WindowsIdentity.GetCurrent().User.Value);}catch(UnauthorizedAccessException){if(IsAdministrator())throw new IOException("管理员权限下仍被拒绝注册启动保护任务，请检查现有任务权限。");log("现有启动保护任务受管理员权限保护，需要本次授权；只更新登录任务，不重新执行已完成的初始化步骤。");ElevateGuard(paths.Self);}
         var mismatch=GuardMismatch(QueryGuard(),installed,WindowsIdentity.GetCurrent().User.Value);if(mismatch.Length>0)throw new IOException("登录自动维护任务核验未通过："+mismatch+"。请单独重试启动保护。");
-        state["Installed"]=true;state["NativeGuard"]=true;state["InstalledAt"]=DateTime.Now.ToString("s");state["OfficialVersion"]=Package(Current);state["LastUpdateResult"]="原生启动保护安装完成";NativeData.Write(StateFile,NativeData.Json.Serialize(state));ConfigurationEffect.Record(changes,"guard","登录任务已注册并核对触发器、账户与程序路径；本次未实际触发登录维护。");log("启动保护已安装：登录时仅运行内置原生维护，不调用 PowerShell，不强制关闭应用。");
+        state["Installed"]=true;state["NativeGuard"]=true;state["InstalledAt"]=DateTime.Now.ToString("s");state["OfficialVersion"]=Package(Current,reuseCurrent:true);state["LastUpdateResult"]="原生启动保护安装完成";NativeData.Write(StateFile,NativeData.Json.Serialize(state));ConfigurationEffect.Record(changes,"guard","登录任务已注册并核对触发器、账户与程序路径；本次未实际触发登录维护。");log("启动保护已安装：登录时仅运行内置原生维护，不调用 PowerShell，不强制关闭应用。");
     }
     internal static byte[] TaskFileBytes(string executable,string sid){return Encoding.Unicode.GetPreamble().Concat(Encoding.Unicode.GetBytes(TaskXml(executable,sid))).ToArray();}
     internal static string TaskXml(string executable,string sid){return "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Triggers><LogonTrigger><Enabled>true</Enabled><UserId>"+sid+"</UserId></LogonTrigger></Triggers><Principals><Principal id=\"Author\"><UserId>"+sid+"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><Hidden>true</Hidden><ExecutionTimeLimit>PT5M</ExecutionTimeLimit></Settings><Actions Context=\"Author\"><Exec><Command>"+System.Security.SecurityElement.Escape(executable)+"</Command><Arguments>--native-guard</Arguments></Exec></Actions></Task>";}
@@ -238,7 +343,7 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
         log("当前选择的 CLI 组件检查通过。");
     }
     public void EnableRelay(System.Net.IPEndPoint target){RemoteRelayService.Configure(target,false);}
-    public void Browser(){var browser=new NativeDesktopBrowser(paths,services,log);try{browser.Repair();}finally{if(browser.Changed){var effect=ConfigurationEffect.Create("cua","浏览器电脑操作组件已恢复为官方原始文件。");changes.Add(effect);}}}
+    public void Browser(NativeCuaResult verified=null){var browser=new NativeDesktopBrowser(paths,services,log);try{browser.Repair(verified);}finally{if(browser.Changed){var effect=ConfigurationEffect.Create("cua","浏览器电脑操作组件已恢复为官方原始文件。");changes.Add(effect);}}}
     public string Playwright(Action beforeWrite){
         var tool=new NativeBrowserTools(paths,services,NativeDesktopWorkflow.Options(settings,port).ProxyUrl);
         var result=tool.InstallPlaywright(beforeWrite);

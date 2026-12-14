@@ -19,7 +19,7 @@ internal interface IDesktopInitializationSteps {
     void Protection();
     void SelectCli(string mode);
     void VerifyCli(string mode);
-    void Browser();
+    void Browser(NativeCuaResult verified);
     string Playwright(Action beforeWrite);
     string ChromeDevTools(Action beforeWrite);
 }
@@ -63,6 +63,7 @@ internal sealed class NativeDesktopWorkflow {
             return created;
         };
         bool desktopUpdatePending=false;string desktopInstallerVersion="";
+        NativeCuaResult verifiedCua=null;
         try{
             Progress("preflight","前置检查","running","正在核对应用状态与所选 CLI",1,total);
             OfficialDesktop app=null;try{app=services.Desktop.Discover();}catch(FileNotFoundException){}
@@ -95,6 +96,7 @@ internal sealed class NativeDesktopWorkflow {
                         var requestedCua=options.Cua;options.AllowClose=false;options.ApprovedProcesses=null;
                         if(options.Cua&&(deferDesktop||!components.DesktopSafe)){options.Cua=false;emit("已暂缓电脑操作修复；基础配置照常保存。");}
                         var reconcile=new NativeDesktopReconcile(paths,services,options);NativeResult result;try{result=reconcile.Run(false);}finally{changes.AddRange(reconcile.Changes);}session=result.session;
+                        verifiedCua=reconcile.CuaCheck;
                         foreach(var item in result.steps)emit(item.name+"："+item.message);
                         if(result.state!="complete"&&result.state!="partial"||result.steps.Any(x=>x.name=="配置与代理"&&x.state=="failed"))throw new IOException("基础初始化未完成；"+String.Join("；",result.steps.Where(x=>x.state=="failed").Select(x=>x.message)));
                         basePassed=true;
@@ -118,7 +120,7 @@ internal sealed class NativeDesktopWorkflow {
                         break;
                     case "cli":
                         if(!basePassed)throw new InvalidOperationException("基础初始化未完成，未切换 CLI。");RequireSafe(deferDesktop);if(mode=="official-standalone")components.OfficialCli(true);selectionAttempted=true;components.SelectCli(mode);components.VerifyCli(mode);applied=true;break;
-                    case "browser":RequireSafe(deferDesktop);components.Browser();break;
+                    case "browser":RequireSafe(deferDesktop);components.Browser(verifiedCua);break;
                     case NativeBrowserTools.PlaywrightStage:
                         stage.message=components.Playwright(()=>browserToolsBackup().Include(paths.PlaywrightSkill,"playwright-skill.md"));
                         break;

@@ -525,7 +525,7 @@ public partial class MainWindow : Window {
         await Dispatcher.Yield(DispatcherPriority.Background);
         var id=Guid.NewGuid().ToString("N");var path=OperationLogPath(id);
         using(var process=StartOperation("initialize-preflight",id,initializationRequest.Drive,initializationRequest.Port,false,options)){
-            while(!process.HasExited)await Task.Delay(100);
+            await Task.Run(()=>process.WaitForExit());
             var lines=File.Exists(path)?File.ReadAllLines(path,Encoding.UTF8):new string[0];
             if(process.ExitCode!=0)throw new InvalidDataException("初始化前检查未完成。\n"+DesktopLocalization.TranslateText(String.Join("\n",lines)));
             var line=lines.LastOrDefault(x=>x.StartsWith("@@INIT_PREFLIGHT@@"));
@@ -812,7 +812,14 @@ public partial class MainWindow : Window {
         banner.Text="配置读取完成";
     }
     async Task WaitForWorkerExit(Process process){
-        while(!process.HasExited){await Task.Delay(300);ReadLog();UpdateStageView();}
+        var exit=Task.Run(()=>process.WaitForExit());
+        while(await Task.WhenAny(exit,Task.Delay(300))!=exit){
+            ReadLog();
+            UpdateStageView();
+        }
+        await exit;
+        ReadLog();
+        UpdateStageView();
     }
     Task Run(string op,string title,bool confirm,Dictionary<string,object> extraOptions=null,string confirmationText=null){
         return RunOperation(op,title,confirm,extraOptions,confirmationText,false);
@@ -1010,7 +1017,8 @@ public partial class MainWindow : Window {
     async Task RefreshStatusQuietly() {
         try {
             var id=Guid.NewGuid().ToString("N");var statusLog=Path.Combine(Core.Logs,id+".log");
-            using(var process=Core.StartWorker("status",id,Environment.SystemDirectory.Substring(0,1),0,false,null)) { while(!process.HasExited) await Task.Delay(100); }
+            using(var process=Core.StartWorker("status",id,Environment.SystemDirectory.Substring(0,1),0,false,null))
+                await Task.Run(()=>process.WaitForExit());
             if(!File.Exists(statusLog))return;
             string text;using(var fs=new FileStream(statusLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))using(var reader=new StreamReader(fs,Encoding.UTF8))text=reader.ReadToEnd();
             Dictionary<string,object> refreshed=null;foreach(var line in text.Split('\n'))if(line.StartsWith("@@STATUS@@")){try{refreshed=Core.ReadJson(line.Substring(10).Trim());}catch{} }

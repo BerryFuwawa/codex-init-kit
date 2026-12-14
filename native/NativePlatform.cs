@@ -51,7 +51,37 @@ public sealed class WindowsNativeProcesses:INativeProcesses {
     public static bool IsDesktopExecutable(string path){return !String.IsNullOrWhiteSpace(path)&&Regex.IsMatch(path,"^"+Regex.Escape(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"WindowsApps")+Path.DirectorySeparatorChar)+@"OpenAI\.Codex_[0-9.]+_x64__2p2nqsd0c76g0[\\/]app[\\/](ChatGPT|Codex)\.exe$",RegexOptions.IgnoreCase);}
     internal Func<ManagementObject,ProcessIdentity> ReadIdentity=Entry;
     static readonly HashSet<string> ChildNames=new HashSet<string>(new[]{"ChatGPT","Codex","codex-latest","node","node_repl","cua_node","cua-helper","codex-computer-use-swift","codex-code-mode-host","codex-command-runner","codex-windows-sandbox-setup"},StringComparer.OrdinalIgnoreCase);
-    static ProcessIdentity Entry(ManagementObject p){var owner=p.InvokeMethod("GetOwnerSid",null,null);if(Convert.ToUInt32(owner["ReturnValue"])!=0)throw new UnauthorizedAccessException("无法核验进程所属用户。");var entry=Basic(p);entry.Owner=Convert.ToString(owner["Sid"]);if(entry.Started==0||String.IsNullOrEmpty(entry.Path))throw new InvalidOperationException("无法读取目标进程的路径或启动时间。");return entry;}
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(uint access,bool inherit,int id);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    static extern bool GetProcessTimes(Microsoft.Win32.SafeHandles.SafeProcessHandle process,out long created,out long exited,out long kernel,out long user);
+    [DllImport("advapi32.dll",SetLastError=true)]
+    static extern bool OpenProcessToken(Microsoft.Win32.SafeHandles.SafeProcessHandle process,uint access,out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token);
+    static string ProcessOwner(ProcessIdentity entry){
+        const uint QueryLimitedInformation=0x1000,TokenQuery=0x0008;
+        using(var process=OpenProcess(QueryLimitedInformation,false,entry.Id)){
+            long created,exited,kernel,user;
+            if(process.IsInvalid||!GetProcessTimes(process,out created,out exited,out kernel,out user))return null;
+            // WMI 的创建时间只保留到微秒，进程句柄返回的时间精确到 100 纳秒。
+            if(DateTime.FromFileTimeUtc(created).Ticks/10!=entry.Started/10)
+                throw new InvalidOperationException("进程已变化，无法核验原进程所属用户。");
+            Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token;
+            if(!OpenProcessToken(process,TokenQuery,out token))return null;
+            using(token)
+            using(var identity=new WindowsIdentity(token.DangerousGetHandle()))
+                return identity.User.Value;
+        }
+    }
+    static ProcessIdentity Entry(ManagementObject p){
+        var entry=Basic(p);
+        if(entry.Started==0||String.IsNullOrEmpty(entry.Path))throw new InvalidOperationException("无法读取目标进程的路径或启动时间。");
+        entry.Owner=ProcessOwner(entry);
+        if(entry.Owner==null)using(var owner=p.InvokeMethod("GetOwnerSid",null,null)){
+            if(Convert.ToUInt32(owner["ReturnValue"])!=0)throw new UnauthorizedAccessException("无法核验进程所属用户。");
+            entry.Owner=Convert.ToString(owner["Sid"]);
+        }
+        return entry;
+    }
     static ProcessIdentity Basic(ManagementObject p){return new ProcessIdentity{Id=Convert.ToInt32(p["ProcessId"]),ParentId=Convert.ToInt32(p["ParentProcessId"]),SessionId=Convert.ToInt32(p["SessionId"]),Path=Convert.ToString(p["ExecutablePath"]),Name=Path.GetFileNameWithoutExtension(Convert.ToString(p["Name"])),CommandLine=Convert.ToString(p["CommandLine"]),Started=p["CreationDate"]==null?0:ManagementDateTimeConverter.ToDateTime(Convert.ToString(p["CreationDate"])).ToUniversalTime().Ticks};}
     static bool Gone(int id){try{using(var p=Process.GetProcessById(id))return p.HasExited;}catch(ArgumentException){return true;}}
     static string[] RuntimeRoots(NativePaths paths,OfficialDesktop desktop){return new[]{desktop==null?null:desktop.Install,paths.RuntimeRoot,Path.Combine(paths.LocalData,"OpenAI","Codex","bin"),Path.Combine(paths.Home,"packages","standalone"),paths.LegacyCli}.Where(x=>!String.IsNullOrEmpty(x)).ToArray();}

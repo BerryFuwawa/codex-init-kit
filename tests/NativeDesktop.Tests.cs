@@ -242,12 +242,13 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         });
         Check("完整初始化可以双向选择 CLI",()=>{
             var f=new Fixture();var c=f.Component();MakePackage(c.Current);
+            f.CliSelection=c;
             var settings=Settings();settings["desktopUpdate"]=false;settings["officialCliUpdate"]=false;settings["browserRepair"]=false;
             foreach(var mode in new[]{"desktop-native","official-standalone"}){
                 settings["cliMode"]=mode;
-                var workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,c,f.Log.Add);
-                Assert(workflow.Run(NativeDesktopWorkflow.Options(settings,10808),false)==0&&c.DetectCli()==mode,"full initialization did not apply "+mode);
+                Assert(f.Run(settings,false)==0&&c.DetectCli()==mode,"full initialization did not apply "+mode);
             }
+            Assert(f.Trace.Count(x=>x=="official-auto-on")==2,"CLI selection must use the simulated login task");
         });
         Check("CLI 缓存回滚只适用于官方独立模式",()=>{
             var f=new Fixture();var c=f.Component();MakePackage(c.Current);
@@ -463,6 +464,100 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             settings["retryStages"]=OfficialCliAutoUpdate.Operation;settings[OfficialCliAutoUpdate.Option]=false;
             Assert(f.Run(settings,true)==0&&f.Trace.Contains("official-auto-off")&&!f.Trace.Contains("guard")&&!f.Trace.Contains("official"),"automatic update was tied to manual updates or protection");
         });
+        Check("新版 CLI 启动超时只重试版本检查",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            var timeouts=new List<int>();
+            f.Commands.CliProbe=(path,timeout)=>{
+                timeouts.Add(timeout);
+                return timeouts.Count==2?new NativeCommandResult{TimedOut=true,ExitCode=-1}:null;
+            };
+            c.OfficialCli(false);
+            Assert(timeouts.SequenceEqual(new[]{30000,120000,30000,30000}),"unexpected version timeouts");
+            Assert(f.Downloads.FileCalls==1&&f.Commands.Calls.Count(x=>x.StartsWith("tar.exe -xzf"))==1,"package prepared twice");
+            Assert(f.Log.Any(x=>x.Contains("启动超时"))&&c.Package(c.Current)=="1.2.3","retry did not install");
+        });
+        Check("独立 CLI 连续超时或输出异常时保留旧版",()=>{
+            foreach(var error in new[]{"超时","退出码 17","未能读取","版本不一致"}){
+                var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+                int attempts=0;
+                f.Commands.CliProbe=(path,timeout)=>{
+                    if(!path.Contains(".staging-"))return null;
+                    attempts++;
+                    if(error=="超时")return new NativeCommandResult{TimedOut=true,ExitCode=-1};
+                    if(error=="退出码 17")return new NativeCommandResult{ExitCode=17};
+                    return new NativeCommandResult{Output=error=="版本不一致"?"codex-cli 1.2.4":""};
+                };
+                string message="";
+                try{c.OfficialCli(false);}
+                catch(IOException ex){message=ex.Message;}
+                catch(InvalidDataException ex){message=ex.Message;}
+                Assert(message.Contains(error)&&attempts==(error=="超时"?2:1),"unexpected failure or retry: "+message);
+                Assert(f.Downloads.FileCalls==1&&c.Package(c.Current)=="1.2.2"&&!c.Changes.Any(),"previous CLI lost");
+            }
+        });
+        Check("本次初始化复用验证结果，组件变化后重新检查",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            int signatures=0;c.Signature=file=>System.Threading.Interlocked.Increment(ref signatures);
+            c.OfficialCli(false);
+            Assert(signatures==12,"expected checks before update, in staging, and after switching");
+            c.Protection();c.OfficialCli(true);c.SelectCli("official-standalone");
+            Assert(signatures==12&&f.Commands.Calls.Count(x=>x=="codex.exe --version")==3,"rechecked unchanged CLI");
+            NativeData.Write(Path.Combine(c.Current,"bin","codex-code-mode-host.exe"),"changed fixture");
+            c.SelectCli("official-standalone");
+            Assert(signatures==16&&f.Commands.Calls.Count(x=>x=="codex.exe --version")==4,"changed file not rechecked");
+            var other=f.Component();
+            other.OfficialCli(true);
+            Assert(f.Commands.Calls.Count(x=>x=="codex.exe --version")==5,"shared a check across operations");
+        });
+        Check("新版 CLI 任一组件签名失败时不启动也不切换",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            c.Signature=file=>{
+                if(file.Contains(".staging-")&&Path.GetFileName(file)=="codex-command-runner.exe")
+                    throw new InvalidDataException("组件签名检查失败");
+            };
+            bool rejected=false;
+            try{c.OfficialCli(false);}catch(InvalidDataException ex){rejected=ex.Message.Contains("组件签名检查失败");}
+            Assert(rejected&&f.Commands.Calls.Count(x=>x=="codex.exe --version")==1,"unverified CLI ran");
+            Assert(c.Package(c.Current)=="1.2.2"&&!c.Changes.Any(),"previous CLI lost");
+        });
+        Check("独立 CLI 短暂占用后复用已解压的文件",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            FileStream held=null;int moveChecks=0;
+            f.Commands.CliProbe=(path,timeout)=>{
+                if(path.Contains(".staging-"))held=new FileStream(NativePath.Io(path),FileMode.Open,FileAccess.Read,FileShare.Read);
+                return null;
+            };
+            try{
+                c.UpdateOfficialCliInBackground(()=>{
+                    if(held!=null&&++moveChecks==2)held.Dispose();
+                    return true;
+                });
+            }finally{if(held!=null)held.Dispose();}
+            Assert(moveChecks>=2&&c.Package(c.Current)=="1.2.3","temporary lock did not recover");
+            Assert(f.Downloads.FileCalls==1&&f.Commands.Calls.Count(x=>x.StartsWith("tar.exe -xzf"))==1,"package prepared twice");
+        });
+        Check("切换入口后版本检查失败时恢复原独立 CLI",()=>{
+            var f=new Fixture();var c=f.Component();MakePackage(c.Current,"1.2.2");f.Downloads.Online=true;
+            var releases=Path.Combine(c.Standalone,"releases");
+            var previous=Path.Combine(releases,"1.2.1-fixture");MakePackage(previous,"1.2.1");
+            int currentProbes=0;
+            f.Commands.CliProbe=(path,timeout)=>path==f.OriginalCli&&++currentProbes==2?new NativeCommandResult{ExitCode=9}:null;
+            bool failed=false;
+            try{c.UpdateOfficialCliInBackground(()=>true);}catch(IOException ex){failed=ex.Message.Contains("退出码 9");}
+            Assert(failed&&c.Package(c.Current)=="1.2.2"&&!c.Changes.Any(),"post-switch failure did not roll back");
+            Assert(Directory.GetDirectories(releases,"*").Length==1&&c.Package(previous)=="1.2.1","rollback left a failed package or removed an older one");
+        });
+        Check("CLI 目录检查拒绝子目录链接",()=>{
+            var folder=Path.Combine(root,"link-test");
+            var target=Path.Combine(root,"link-destination");
+            Directory.CreateDirectory(folder);Directory.CreateDirectory(target);
+            var link=Path.Combine(folder,"nested");
+            NativeJunction.Create(link,target);
+            bool rejected=false;
+            try{NativeTree.ValidateStructure(folder);}catch(IOException){rejected=true;}
+            finally{Directory.Delete(link,false);}
+            Assert(rejected,"linked directory accepted");
+        });
         Check("后台更新跳过未安装或正在使用的独立 CLI",()=>{
             var f=new Fixture();var c=f.Component();
             c.UpdateOfficialCliInBackground(()=>true);
@@ -493,6 +588,45 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("原生保护完整路径使用受控任务接口",()=>{var f=new Fixture();var c=f.Component();MakePackage(c.Current);c.Protection();Assert(File.Exists(Path.Combine(c.GuardRoot,"CodexInitKit.Guard.exe"))&&c.ProtectionInstalled&&Core.Json.Serialize(f.Registry.V).Contains(f.OriginalCli.Replace("\\","\\\\")),"protection state or copy");Assert(f.GuardRegistrations==1&&!f.RegisteredGuardXml.Contains("powershell"),"native scheduled action");});
         Check("桌面包不健康暂停依赖",()=>{var f=new Fixture();var c=f.Component();c.Health=app=>{throw new IOException("模拟商店正在更新");};Assert(!c.DesktopSafe,"package update gating");});
         Check("桌面配置与CUA组合可完成",()=>{var f=new Fixture();var s=Settings();s["cuaRepair"]=true;Assert(f.Run(s,false)==0,"desktop CUA init");var actual=new NativeCua(f.P,f.Services).Run(false,Path.Combine(root,"readonly-cua"));Assert(actual.Passed&&!actual.Changed,"CUA profile");});
+        Check("浏览器只沿用同一轮已通过的电脑操作检查",()=>{
+            var f=new Fixture();var settings=Settings();settings["cuaRepair"]=true;
+            var reconcile=new NativeDesktopReconcile(f.P,f.Services,NativeDesktopWorkflow.Options(settings,10808));
+            Assert(reconcile.Run(false).state=="complete","base failed");
+            var verified=reconcile.CuaCheck;
+            Assert(verified.Passed&&verified.Changed,"missing runtime not prepared");
+            var browser=new NativeDesktopBrowser(f.P,f.Services,f.Log.Add);
+            browser.Repair(verified);
+            Assert(!browser.Changed&&f.Log.Count(x=>x.Contains("沿用本次完整性检查结果"))==1,"unchanged runtime rechecked");
+            browser.Repair();
+            Assert(!browser.Changed&&f.Log.Count(x=>x.Contains("沿用本次完整性检查结果"))==1,"standalone repair reused prior result");
+        });
+        Check("两次检查之间组件被同长度文件替换时重新校验",()=>{
+            var f=new Fixture();var cua=new NativeCua(f.P,f.Services);
+            var verified=cua.Run(true,Path.Combine(root,"runtime-before-edit"));
+            var file=Path.Combine(verified.Target,"bin","node.exe");
+            var original=File.ReadAllBytes(file);
+            var altered=original.ToArray();altered[0]^=1;
+            NativeData.WriteBytes(file,altered);
+            System.IO.File.SetLastWriteTimeUtc(file,DateTime.UtcNow.AddMinutes(-1));
+            var browser=new NativeDesktopBrowser(f.P,f.Services,f.Log.Add);
+            browser.Repair(verified);
+            Assert(browser.Changed&&File.ReadAllBytes(file).SequenceEqual(original),"changed runtime was accepted");
+        });
+        Check("浏览器复核发现新增空目录和官方源变化",()=>{
+            var f=new Fixture();var cua=new NativeCua(f.P,f.Services);
+            var verified=cua.Run(true,Path.Combine(root,"runtime-before-tree-change"));
+            var extra=Path.Combine(verified.Target,"extra");Directory.CreateDirectory(extra);
+            Assert(!cua.Inspect(null,verified).Passed,"extra folder ignored");
+            Directory.Delete(extra,false);
+            NativeData.Write(Path.Combine(f.Services.Desktop.Discover().Source,"tools","helper.js"),"new");
+            Assert(!cua.Inspect(null,verified).Passed,"new source file ignored");
+        });
+        Check("已就绪的电脑操作组件不触发备份",()=>{
+            var f=new Fixture();var cua=new NativeCua(f.P,f.Services);
+            cua.Run(true,Path.Combine(root,"ready-runtime"));
+            var result=cua.Inspect(()=>{throw new InvalidOperationException("unexpected backup");});
+            Assert(result.Passed&&!result.Changed,"ready runtime was replaced");
+        });
         Check("浏览器修复恢复官方组件并保持幂等",()=>{var f=new Fixture();var repair=new NativeDesktopBrowser(f.P,f.Services,f.Log.Add);repair.Repair();Assert(repair.Changed,"missing component not copied");var source=f.Services.Desktop.Discover().Source;var target=new NativeCua(f.P,f.Services).Run(false,root).Target;Assert(NativeTree.Read(source).Same(target),"not original components");repair.Repair();Assert(!repair.Changed,"unchanged components rewritten");});
         Check("浏览器未知修改不覆盖",()=>{var f=new Fixture();var cua=new NativeCua(f.P,f.Services).Run(true,Path.Combine(root,"browser-modified"));var file=Path.Combine(cua.Target,"tools","cua-repl.mjs");NativeData.Write(file,"user modified");bool stopped=false;try{new NativeDesktopBrowser(f.P,f.Services,f.Log.Add).Repair();}catch(IOException){stopped=true;}Assert(stopped&&NativeData.Read(file)=="user modified","unknown patch preserved");});
         Check("原生进度协议完整映射到界面模型",()=>{var f=new Fixture();var settings=Settings();Assert(f.Run(settings,true)==0,"native workflow");var progress=new InitializationProgress();progress.Reset(settings,true);foreach(var line in f.Log.Where(x=>x.StartsWith("@@PROGRESS@@")))progress.Apply(Core.ReadJson(line.Substring(12)));progress.Finish(f.Result());Assert(progress.Outcome=="complete"&&progress.Stages.All(x=>x.State=="complete")&&progress.Value==100,"UI stage mapping");});
@@ -578,6 +712,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
     sealed class ProcessFake:INativeProcesses {internal List<ProcessIdentity> Entries=new List<ProcessIdentity>();internal int Requested;public List<ProcessIdentity> List(NativePaths p,OfficialDesktop app){return Entries.ToList();}public List<ProcessIdentity> RuntimeUsers(NativePaths p,OfficialDesktop app){return List(p,app);}public void Terminate(ProcessIdentity p){Requested++;Entries.RemoveAll(x=>x.Key==p.Key);}public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop app,IEnumerable<ProcessIdentity> tracked,int ms){return Entries.ToList();}}
     sealed class DownloadsFake:INativeDownloads {internal int Calls,TextCalls,FileCalls;internal bool Online,BadDigest;internal string DesktopManifest;public string Text(string url,Func<string,bool> validate){Calls++;TextCalls++;if(!Online)throw new IOException("offline fixture");if(url==NativeDesktopComponents.DesktopVersionManifest){if(DesktopManifest==null||!validate(DesktopManifest))throw new IOException("invalid desktop fixture");return DesktopManifest;}var value="{\"tag_name\":\"rust-v1.2.3\",\"assets\":[{\"name\":\"codex-package-x86_64-pc-windows-msvc.tar.gz\",\"digest\":\"sha256:"+NativeCua.HashBytes(Encoding.UTF8.GetBytes("archive-fixture"))+"\"}]}";if(!validate(value))throw new IOException("invalid fixture");return value;}public void File(string url,string target,Action<string> validate){Calls++;FileCalls++;if(!Online)throw new IOException("offline fixture");NativeFile.WriteAllText(target,BadDigest?"bad":"archive-fixture",new UTF8Encoding(false));validate(target);}}
     sealed class CommandsFake:INativeCommands {
+        internal Func<string,int,NativeCommandResult> CliProbe;
         internal List<string> Calls=new List<string>();internal NativePaths P;internal bool FailRtk,FailPlaywright;internal string Mode="",TaskFile;
         public NativeCommandResult Run(string file,string[] args,Dictionary<string,string> env,int timeout){Calls.Add(Path.GetFileName(file)+" "+String.Join(" ",args));
             if(file.EndsWith("node.exe",StringComparison.OrdinalIgnoreCase)&&(args[0].EndsWith("playwright-launcher.cjs",StringComparison.OrdinalIgnoreCase)
@@ -591,7 +726,14 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase)&&!args.Contains("--id")&&Mode=="restart")return new NativeCommandResult{Output="Codex 9PLM9XGG6VKS 26.1.0.0 26.2.0.0 msstore"};
             if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase)&&Mode=="no-installed-match")return new NativeCommandResult{ExitCode=unchecked((int)0x8a15002b),Output="找不到与输入条件匹配的已安装程序包。"};
             if(file.EndsWith("winget.exe",StringComparison.OrdinalIgnoreCase))return new NativeCommandResult{ExitCode=Mode=="restart"?3010:Mode=="network"?unchecked((int)0x80072efd):unchecked((int)0x8a15002b),Output="找不到可用的升级。"};
-            if(file.EndsWith("codex.exe",StringComparison.OrdinalIgnoreCase)){if(Mode=="no-upgrade-access")throw new Win32Exception(5);var content=File.ReadAllText(file);var version=System.Text.RegularExpressions.Regex.Match(content,@"fixture-version:(\S+)");return new NativeCommandResult{Output="codex-cli "+(version.Success?version.Groups[1].Value:"1.2.3")+"\n"};}
+            if(file.EndsWith("codex.exe",StringComparison.OrdinalIgnoreCase)){
+                if(Mode=="no-upgrade-access")throw new Win32Exception(5);
+                var probe=CliProbe==null?null:CliProbe(file,timeout);
+                if(probe!=null)return probe;
+                var content=File.ReadAllText(file);
+                var version=System.Text.RegularExpressions.Regex.Match(content,@"fixture-version:(\S+)");
+                return new NativeCommandResult{Output="codex-cli "+(version.Success?version.Groups[1].Value:"1.2.3")+"\n"};
+            }
             if(args[0]=="--version")return new NativeCommandResult{Output="rtk 1.2.0\n"};if(FailRtk)return new NativeCommandResult{ExitCode=8,Error="模拟 RTK 失败"};
             if(args.Contains("--dry-run"))return new NativeCommandResult{Output="[dry-run] would create RTK.md: "+P.RtkDoc+"\n[dry-run] would add reference to AGENTS.md: "+P.Agents+"\n[dry-run] would patch Codex hooks: "+P.Hooks+"\n"};
             if(args.Contains("--show"))return new NativeCommandResult{Output=P.RtkDoc};if(args[0]=="telemetry"){NativeData.Write(P.RtkConfig,"[telemetry]\nenabled=false\n");return new NativeCommandResult{Output="disabled"};}NativeData.Write(P.RtkDoc,"# RTK\nfixture");NativeData.Write(P.Agents,"@"+P.RtkDoc);NativeData.Write(P.Hooks,"{}");return new NativeCommandResult{Output="ok"};
@@ -610,12 +752,21 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         public System.Net.IPEndPoint RelayTarget;
         public void EnableRelay(System.Net.IPEndPoint target){RelayTarget=target;Step("relay");}
         internal bool OfferDesktopUpdate;
-        public bool DesktopInstallerUpdateAvailable(OfficialDesktop desktop){Step("desktop");return OfferDesktopUpdate;}public void OfficialCli(bool onlyIfMissing){Step(onlyIfMissing?"official-missing":"official");}public void Protection(){Step("guard");}public void Browser(){Step("browser");}
+        public bool DesktopInstallerUpdateAvailable(OfficialDesktop desktop){Step("desktop");return OfferDesktopUpdate;}public void OfficialCli(bool onlyIfMissing){Step(onlyIfMissing?"official-missing":"official");}public void Protection(){Step("guard");}public void Browser(NativeCuaResult verified){Step("browser");}
         public void SetOfficialCliAutoUpdate(bool enabled){Step(enabled?"official-auto-on":"official-auto-off");}
         public string Playwright(Action beforeWrite){Step("playwright");return "Playwright CLI 就绪";}
         public string ChromeDevTools(Action beforeWrite){Step("chrome-devtools");return "Chrome DevTools MCP 就绪";}
-        public void SelectCli(string mode){Step("select:"+mode);Registry.Set("CODEX_CLI_PATH",new RegistryValueState{Exists=mode!="desktop-native",Kind="String",Value=mode});}
-        public void VerifyCli(string mode){Step("verify:"+mode);Verified++;if(VerifyFailure==Verified)throw new IOException("模拟最终状态变化");}
+        internal NativeDesktopComponents CliSelection;
+        public void SelectCli(string mode){
+            Step("select:"+mode);
+            if(CliSelection!=null)CliSelection.SelectCli(mode);
+            else Registry.Set("CODEX_CLI_PATH",new RegistryValueState{Exists=mode!="desktop-native",Kind="String",Value=mode});
+        }
+        public void VerifyCli(string mode){
+            Step("verify:"+mode);
+            if(CliSelection!=null)CliSelection.VerifyCli(mode);
+            Verified++;if(VerifyFailure==Verified)throw new IOException("模拟最终状态变化");
+        }
     }
     public sealed class TaskSecurityFake {public string Stored="D:(A;;FA;;;SY)(A;;FA;;;BA)";public int Writes,Reads;public bool IgnoreWrite;public void SetSecurityDescriptor(string sddl,int flags){Assert(flags==0,"set flags");Writes++;if(!IgnoreWrite)Stored=sddl;}public string GetSecurityDescriptor(int flags){Assert(flags==4,"query flags");Reads++;return Stored;}}
     internal static NativePaths BrowserToolsFiles(string folder,bool firefox=true){

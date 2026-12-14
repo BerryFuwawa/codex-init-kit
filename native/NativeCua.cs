@@ -1,6 +1,7 @@
 using File=CodexKit.Native.NativeFile;
 using Directory=CodexKit.Native.NativeDirectory;
-using FileInfo=CodexKit.Native.NativeFileInfo;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
 using System;using System.IO;using System.Linq;using System.Text;using System.Text.RegularExpressions;using System.Collections.Generic;using System.Runtime.InteropServices;using System.Security.Cryptography;using System.Xml;
 namespace CodexKit.Native {
 public sealed class WindowsNativeDesktop:INativeDesktop {
@@ -28,12 +29,64 @@ public sealed class WindowsNativeDesktop:INativeDesktop {
         var xml=new XmlDocument{XmlResolver=null};xml.Load(Path.Combine(app.Install,"AppxManifest.xml"));var id=xml.GetElementsByTagName("Identity").Cast<XmlElement>().Single();if(id.GetAttribute("Name")!="OpenAI.Codex"||id.GetAttribute("Publisher")!="CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B")throw new InvalidDataException("不是支持的官方桌面渠道。");app.Version=id.GetAttribute("Version");app.Source=Path.Combine(app.Install,"app","resources","cua_node");return app;
     }
 }
-public sealed class NativeFileDigest {public string Hash;public long Length;}
+public sealed class NativeFileDigest {
+    public string Hash;public long Length;
+    internal DateTime Created,Modified;
+}
 public sealed class NativeTree {
     public string Root;public Dictionary<string,NativeFileDigest> Files=new Dictionary<string,NativeFileDigest>(StringComparer.OrdinalIgnoreCase);public HashSet<string> Directories=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-    public static NativeTree Read(string root){NativeData.NoLinks(root);if(!Directory.Exists(root))throw new DirectoryNotFoundException("组件目录缺失："+root);var tree=new NativeTree{Root=Path.GetFullPath(root)};tree.Walk(tree.Root);return tree;}
-    void Walk(string directory){foreach(var path in Directory.GetFileSystemEntries(directory)){if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("运行时包含链接，停止修改："+path);var relative=path.Substring(Root.TrimEnd('\\').Length+1);if(Directory.Exists(path)){Directories.Add(relative);Walk(path);}else{var info=new FileInfo(path);Files.Add(relative,new NativeFileDigest{Hash=NativeCua.Hash(path),Length=info.Length});}}}
-    public bool Same(string target){if(!Directory.Exists(target))return false;var other=Read(target);if(Files.Count!=other.Files.Count||!Directories.SetEquals(other.Directories))return false;foreach(var item in Files){NativeFileDigest current;if(!other.Files.TryGetValue(item.Key,out current))return false;if(item.Value.Length!=current.Length||item.Value.Hash!=current.Hash)return false;}return true;}
+    public static NativeTree Read(string root){
+        var tree=new NativeTree{Root=NativePath.Display(Path.GetFullPath(root))};
+        ValidateStructure(root,tree);
+        // 先分配大文件，限制并发读盘。目录表只由枚举线程写入。
+        var files=Partitioner.Create(tree.Files.OrderByDescending(f=>f.Value.Length),EnumerablePartitionerOptions.NoBuffering);
+        try{
+            Parallel.ForEach(files,new ParallelOptions{MaxDegreeOfParallelism=4},
+                f=>f.Value.Hash=NativeCua.Hash(Path.Combine(tree.Root,f.Key)));
+        }catch(AggregateException ex){
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex.Flatten().InnerExceptions[0]).Throw();
+        }
+        return tree;
+    }
+    internal static void ValidateStructure(string root,NativeTree snapshot=null){
+        NativeData.NoLinks(root);
+        if(!Directory.Exists(root))throw new DirectoryNotFoundException("组件目录缺失："+root);
+        Walk(new DirectoryInfo(NativePath.Io(root)),snapshot);
+    }
+    static void Walk(DirectoryInfo directory,NativeTree snapshot){
+        foreach(var item in directory.EnumerateFileSystemInfos()){
+            if((item.Attributes&FileAttributes.ReparsePoint)!=0)throw new IOException("运行时包含链接，停止修改："+NativePath.Display(item.FullName));
+            var child=item as DirectoryInfo;
+            if(snapshot!=null){
+                var relative=NativePath.Display(item.FullName).Substring(snapshot.Root.TrimEnd('\\').Length+1);
+                if(child!=null)snapshot.Directories.Add(relative);
+                else snapshot.Files.Add(relative,new NativeFileDigest{
+                    Length=((FileInfo)item).Length,Created=item.CreationTimeUtc,Modified=item.LastWriteTimeUtc});
+            }
+            if(child!=null)Walk(child,snapshot);
+        }
+    }
+    internal bool Unchanged(string root){
+        if(!String.Equals(Root,NativePath.Display(Path.GetFullPath(root)),StringComparison.OrdinalIgnoreCase)||!Directory.Exists(root))return false;
+        var current=new NativeTree{Root=Root};
+        ValidateStructure(root,current);
+        if(Files.Count!=current.Files.Count||!Directories.SetEquals(current.Directories))return false;
+        foreach(var item in Files){
+            NativeFileDigest file;
+            if(!current.Files.TryGetValue(item.Key,out file)||file.Length!=item.Value.Length
+                ||file.Created!=item.Value.Created||file.Modified!=item.Value.Modified)return false;
+        }
+        return true;
+    }
+    public bool Same(string target){return Directory.Exists(target)&&SameContents(Read(target));}
+    internal bool SameContents(NativeTree other){
+        if(other==null||Files.Count!=other.Files.Count||!Directories.SetEquals(other.Directories))return false;
+        foreach(var item in Files){
+            NativeFileDigest current;
+            if(!other.Files.TryGetValue(item.Key,out current)||item.Value.Length!=current.Length||item.Value.Hash!=current.Hash)return false;
+        }
+        return true;
+    }
     public void CopyTo(string target){Directory.CreateDirectory(target);foreach(var dir in Directories)Directory.CreateDirectory(Path.Combine(target,dir));foreach(var file in Files.Keys){var dest=Path.Combine(target,file);Directory.CreateDirectory(Path.GetDirectoryName(dest));File.Copy(Path.Combine(Root,file),dest,false);}}
 }
 public sealed class NativeBrowserPatch {
@@ -48,7 +101,11 @@ public sealed class NativeBrowserPatch {
     static byte[] LegacyContent(byte[] original,string proxy){var text=NativeData.Utf8.GetString(original);if(NativeData.Normalize(text.TrimStart('\uFEFF')).TrimEnd('\n')!=NativeData.Resource("BrowserLauncher.mjs").TrimEnd('\n'))throw new InvalidDataException("未知浏览器入口结构，停止覆盖。");Uri uri;System.Net.IPAddress ip;if(!Uri.TryCreate(proxy,UriKind.Absolute,out uri)||uri.Scheme!="http"||uri.UserInfo.Length>0||uri.AbsolutePath!="/"||uri.Query.Length>0||uri.Fragment.Length>0||!System.Net.IPAddress.TryParse(uri.DnsSafeHost.Trim('[',']'),out ip)||uri.Port<1||uri.Port>65535)throw new InvalidDataException("受管理浏览器代理地址无效。");
         var values=new Dictionary<string,string>{{"HTTP_PROXY",proxy},{"HTTPS_PROXY",proxy},{"NO_PROXY","localhost,127.0.0.1,::1"},{"NODE_USE_ENV_PROXY","1"}};string newline=text.Contains("\r\n")?"\r\n":"\n";var inject=NativeData.Resource("LegacyBrowserInjection.txt").Replace("__VALUES__",NativeData.Json.Serialize(values)).Replace("\n",newline)+newline;return Encoding.UTF8.GetBytes(text.Replace("try {",inject+"try {"));}
 }
-public sealed class NativeCuaResult {public bool Changed,Passed;public string RuntimeId,Target,Backup,Report;}
+public sealed class NativeCuaResult {
+    public bool Changed,Passed;public string RuntimeId,Target,Backup,Report;
+    internal string Package;
+    internal NativeTree SourceFiles,RuntimeFiles;
+}
 public sealed class NativeCua {
     readonly NativePaths paths;readonly NativeServices services;public Action<NativeTree,string> Copy;
     public NativeCua(NativePaths p,NativeServices s){paths=p;services=s;Copy=(tree,target)=>tree.CopyTo(target);}
@@ -78,16 +135,65 @@ public sealed class NativeCua {
         foreach(var choice in choices){var entry=map(choice.Value);long length=Convert.ToInt64(entry["size"]);if(length<1||length>8*1024*1024)throw new InvalidDataException("运行时资源长度无效。");string code;object unpacked;if(entry.TryGetValue("unpacked",out unpacked)&&Convert.ToBoolean(unpacked)){var root=asar+".unpacked";var path=Path.Combine(root,".vite","build",choice.Key);if(!NativeData.Inside(path,root))throw new InvalidDataException("资源路径无效。");code=NativeData.Read(path);}else{long offset=8+header+Convert.ToInt64(entry["offset"]);if(offset<0||offset+length>file.Length)throw new InvalidDataException("资源位置越界。");file.Position=offset;var chunk=reader.ReadBytes((int)length);if(chunk.Length!=length)throw new EndOfStreamException("运行时资源被截断。");code=Encoding.UTF8.GetString(chunk);}if(code.Contains("bin/node_repl.exe"))implementations.Add(Tuple.Create(choice.Key,code));}
         if(implementations.Count!=1)throw new InvalidDataException("无法唯一识别运行时实现。");format=implementations[0].Item1.StartsWith("application-network-startup-",StringComparison.Ordinal)?"direct":"streamed";return implementations[0].Item2;
     }}
-    public NativeCuaResult Run(bool repair,string reportRoot){using(var mutex=new System.Threading.Mutex(false,"Local\\CodexCUARepair-"+System.Security.Principal.WindowsIdentity.GetCurrent().User.Value)){bool owned=false;try{try{owned=mutex.WaitOne(0);}catch(System.Threading.AbandonedMutexException){owned=true;}if(!owned)throw new IOException("另一个 CUA 或浏览器操作正在运行，请等待完成。");return RunCore(repair,reportRoot);}finally{if(owned)mutex.ReleaseMutex();}}}
-    NativeCuaResult RunCore(bool repair,string reportRoot){
-        var app=services.Desktop.Discover();string format="direct";var code=app.StartupCode??ReadStartup(app.Install,out format);ValidateAlgorithm(code,format);var inventory=NativeTree.Read(app.Source);string id=RuntimeIdFromHashes(relative=>{NativeFileDigest file;if(!inventory.Files.TryGetValue(relative.Replace('/',Path.DirectorySeparatorChar),out file))throw new FileNotFoundException("缺少运行组件："+relative);return file.Hash;});string target=Path.Combine(paths.RuntimeRoot,id);NativeData.NoLinks(paths.RuntimeRoot);var patch=Directory.Exists(target)?NativeBrowserPatch.Load(paths,app,target):null;if(Directory.Exists(target)&&patch==null){foreach(var source in Directory.GetFiles(app.Source,"cua-repl.mjs",SearchOption.AllDirectories)){var launcher=Path.Combine(target,source.Substring(app.Source.TrimEnd('\\').Length+1));if(File.Exists(launcher)&&Hash(launcher)!=Hash(source))throw new IOException("浏览器入口包含未识别修改，停止覆盖。");}}var result=new NativeCuaResult{RuntimeId=id,Target=target,Passed=inventory.Same(target)};
-        if(result.Passed||!repair)return result;
-        if(services.Processes.List(paths,app).Count>0)throw new InvalidOperationException("CUA 修改前应用仍在运行，停止修复。");var current=services.Desktop.Discover();if(current.FullName!=app.FullName||current.Install!=app.Install||RuntimeId(current.Source)!=id)throw new InvalidOperationException("桌面应用在检查后发生变化，停止修复。");
+    public NativeCuaResult Run(bool repair,string reportRoot){
+        return Inspect(repair?(Func<string>)(()=>reportRoot):null);
+    }
+    internal NativeCuaResult Inspect(Func<string> prepareRepair,NativeCuaResult verified=null){
+        using(var mutex=new System.Threading.Mutex(false,"Local\\CodexCUARepair-"+System.Security.Principal.WindowsIdentity.GetCurrent().User.Value)){
+            bool owned=false;
+            try{
+                try{owned=mutex.WaitOne(0);}catch(System.Threading.AbandonedMutexException){owned=true;}
+                if(!owned)throw new IOException("另一个 CUA 或浏览器操作正在运行，请等待完成。");
+                return RunCore(prepareRepair,verified);
+            }finally{if(owned)mutex.ReleaseMutex();}
+        }
+    }
+    NativeCuaResult RunCore(Func<string> prepareRepair,NativeCuaResult verified){
+        var app=services.Desktop.Discover();
+        string format="direct";
+        var code=app.StartupCode??ReadStartup(app.Install,out format);
+        ValidateAlgorithm(code,format);
+        // 仅同一次初始化的浏览器检查会传入已验证结果。源和目标都未变才能沿用。
+        if(verified!=null&&verified.Passed&&verified.Package==app.FullName
+            &&verified.SourceFiles.Unchanged(app.Source)
+            &&verified.RuntimeFiles.Unchanged(Path.Combine(paths.RuntimeRoot,verified.RuntimeId))){
+            services.Log("电脑操作与浏览器组件均未变化，沿用本次完整性检查结果。");
+            return new NativeCuaResult{RuntimeId=verified.RuntimeId,Target=verified.Target,Passed=true};
+        }
+        var inventory=NativeTree.Read(app.Source);
+        string id=RuntimeIdFromHashes(relative=>{
+            NativeFileDigest file;
+            if(!inventory.Files.TryGetValue(relative.Replace('/',Path.DirectorySeparatorChar),out file))
+                throw new FileNotFoundException("缺少运行组件："+relative);
+            return file.Hash;
+        });
+        string target=Path.Combine(paths.RuntimeRoot,id);
+        NativeData.NoLinks(paths.RuntimeRoot);
+        var patch=Directory.Exists(target)?NativeBrowserPatch.Load(paths,app,target):null;
+        if(Directory.Exists(target)&&patch==null){
+            foreach(var source in Directory.GetFiles(app.Source,"cua-repl.mjs",SearchOption.AllDirectories)){
+                var relative=source.Substring(app.Source.TrimEnd('\\').Length+1);
+                var launcher=Path.Combine(target,relative);
+                if(File.Exists(launcher)&&Hash(launcher)!=inventory.Files[relative].Hash)
+                    throw new IOException("浏览器入口包含未识别修改，停止覆盖。");
+            }
+        }
+        var existing=Directory.Exists(target)?NativeTree.Read(target):null;
+        var result=new NativeCuaResult{RuntimeId=id,Target=target,Passed=inventory.SameContents(existing),
+            Package=app.FullName,SourceFiles=inventory,RuntimeFiles=existing};
+        if(result.Passed||prepareRepair==null)return result;
+        if(services.Processes.List(paths,app).Count>0)throw new InvalidOperationException("CUA 修改前应用仍在运行，停止修复。");
+        var current=services.Desktop.Discover();
+        if(current.FullName!=app.FullName||current.Install!=app.Install||RuntimeId(current.Source)!=id)
+            throw new InvalidOperationException("桌面应用在检查后发生变化，停止修复。");
+        var reportRoot=prepareRepair();
         Directory.CreateDirectory(paths.RuntimeRoot);Directory.CreateDirectory(reportRoot);var suffix=DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);NativeTree previous=null;
         if(Directory.Exists(target)){previous=NativeTree.Read(target);result.Backup=Path.Combine(paths.RuntimeRoot,".backup-"+id+"-"+suffix);Directory.Move(target,result.Backup);}
         try{
             if(services.Processes.List(paths,app).Count>0)throw new InvalidOperationException("应用重新启动，停止 CUA 写入。");Copy(inventory,target);
-            if(!inventory.Same(target)||!inventory.Same(app.Source))throw new IOException("CUA 源或目标校验不一致。");var latest=services.Desktop.Discover();if(latest.FullName!=app.FullName)throw new IOException("应用在修复中升级，停止并恢复原组件。");result.Passed=true;result.Changed=true;result.Report=Path.Combine(reportRoot,"cua-result.json");NativeData.Write(result.Report,NativeData.Json.Serialize(new{schema=1,package=app.FullName,result=result,original=previous}));services.Log("CUA 文件、目录、长度和 SHA-256 已验证。原目录备份："+(result.Backup??"原目录不存在"));return result;
+            result.RuntimeFiles=NativeTree.Read(target);
+            if(!inventory.SameContents(result.RuntimeFiles)||!inventory.Same(app.Source))throw new IOException("CUA 源或目标校验不一致。");
+            var latest=services.Desktop.Discover();if(latest.FullName!=app.FullName)throw new IOException("应用在修复中升级，停止并恢复原组件。");result.Passed=true;result.Changed=true;result.Report=Path.Combine(reportRoot,"cua-result.json");NativeData.Write(result.Report,NativeData.Json.Serialize(new{schema=1,package=app.FullName,result=result,original=previous}));services.Log("CUA 文件、目录、长度和 SHA-256 已验证。原目录备份："+(result.Backup??"原目录不存在"));return result;
         }catch(Exception failure){try{if(Directory.Exists(target))Directory.Move(target,Path.Combine(paths.RuntimeRoot,".failed-"+id+"-"+suffix));if(result.Backup!=null)Directory.Move(result.Backup,target);}catch(Exception restore){throw new IOException("CUA 修复和恢复均未完成："+failure.Message+"；恢复："+restore.Message+"；备份："+result.Backup,restore);}throw new IOException("CUA 修复未完成，原状态已恢复："+failure.Message,failure);}
     }
 }

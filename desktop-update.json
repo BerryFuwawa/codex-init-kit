@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.6",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.6/CodexInitKit.exe",
-    "sha256":  "d4df0edc68a0b0a9f2710c7c66a4c0c06972c9f6cf1f33af8413de29248f118d",
-    "notes":  "桌面更新移到初始化最后，发现新版时使用官网安装器。已是最新版时直接显示结果，Windows 正在更新时可先保存独立配置。"
+    "version":  "2.4.7",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.7/CodexInitKit.exe",
+    "sha256":  "3fb76c774d04cba236e97940928a4014f705a37d29b2e248087394ed52cb7792",
+    "notes":  "加快状态读取和初始化检查。官方独立 CLI 首次启动超时或更新目录暂时被占用时自动重试，验证失败时保留旧版。"
 }
