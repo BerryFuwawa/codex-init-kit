@@ -202,7 +202,7 @@ public partial class MainWindow : Window {
         else relayPreferenceRoot=Core.Root;
         remoteRelay.Checked+=RememberRelayChoice;
         remoteRelay.Unchecked+=RememberRelayChoice;
-        cliNative.Content="桌面版原生 CLI";cliStandalone.Content="官方独立 CLI";foreach(var choice in new[]{cliNative,cliStandalone}){choice.GroupName="InitializationCliMode";choice.Style=(Style)Resources["KitCliChoice"];Motion.Button(choice,preview);choice.Checked+=(s,e)=>{if(!applyingCliDetection){cliChoiceManual=true;UpdateCliDetectionHint();}};choice.Click+=(s,e)=>{cliChoiceManual=true;UpdateCliDetectionHint();};}
+        cliNative.Content="桌面版原生 CLI";cliStandalone.Content="官方独立 CLI";foreach(var choice in new[]{cliNative,cliStandalone}){choice.GroupName="InitializationCliMode";choice.Style=(Style)Resources["KitCliChoice"];Motion.Button(choice,preview);choice.Checked+=(s,e)=>{if(!applyingCliDetection){cliChoiceManual=true;UpdateCliDetectionHint();RefreshModelsInBackground();}};choice.Click+=(s,e)=>{cliChoiceManual=true;UpdateCliDetectionHint();};}
         cliDetectionHint.FontSize=12;cliDetectionHint.Foreground=MutedBrush;cliDetectionHint.TextWrapping=TextWrapping.Wrap;cliDetectionHint.Margin=new Thickness(0,4,0,8);
         if(preview)ApplyCliDetection(new Dictionary<string,object>{{"runtimeMode","DesktopNative"}});else UpdateCliDetectionHint();
         ConfigureFeatureHints();
@@ -237,7 +237,7 @@ public partial class MainWindow : Window {
         foreach(var input in new[]{parentModel,childModel}){input.Style=(Style)Resources["KitCombo"];input.IsEditable=false;input.IsTextSearchEnabled=true;input.FontSize=14;input.ToolTip="可选择当前模型列表中的模型或已配置的自定义模型。";}
         RefreshModelChoices();
         var modelTextProperty=System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ComboBox.TextProperty,typeof(ComboBox));modelTextProperty.AddValueChanged(parentModel,(s,e)=>RefreshEfforts(parentEffort,parentModel.Text,"high"));
-        parentModel.SelectionChanged+=(s,e)=>{if(parentModel.SelectedItem!=null)RefreshEfforts(parentEffort,Convert.ToString(parentModel.SelectedItem),"medium");};childModel.SelectionChanged+=(s,e)=>{if(childModel.SelectedItem!=null)UpdateModelInputs();};
+        foreach(var choice in new[]{parentModel,childModel})choice.SelectionChanged+=(s,e)=>{if(((ComboBox)s).SelectedItem!=null)UpdateModelInputs();};
         modelCheck.Foreground=MutedBrush;modelCheck.TextWrapping=TextWrapping.Wrap;modelCheck.Margin=new Thickness(0,8,0,12);
         subagents.Checked+=(s,e)=>UpdateModelInputs();subagents.Unchecked+=(s,e)=>UpdateModelInputs();
         if(!preview)try{ApplyCurrentModelSettings(CurrentModelSettings.Load(CurrentModelSettings.CodexHome()));}catch(Exception ex){modelSettingsError="无法读取当前模型设置："+ex.Message+"。请处理后重新打开工具。";}
@@ -245,6 +245,8 @@ public partial class MainWindow : Window {
         foreach(var choice in new[]{drive,proxyPortPreset,parentModel,childModel,parentEffort,childEffort})choice.DropDownOpened+=(s,e)=>{var combo=(ComboBox)s;var popup=combo.Template.FindName("PART_Popup",combo) as System.Windows.Controls.Primitives.Popup;if(popup!=null){popup.PopupAnimation=System.Windows.Controls.Primitives.PopupAnimation.None;var child=popup.Child as FrameworkElement;if(child!=null)Motion.Enter(child,preview,180);}};
         UpdateModelInputs();
         Closing+=(s,e)=>{if(busy){e.Cancel=true; MessageBox.Show(this,"操作正在执行，请等待结果后再关闭窗口。","正在执行",MessageBoxButton.OK,MessageBoxImage.Information);}};
+        Closed+=(s,e)=>CancelModelRefresh();
+        foreach(var choice in new[]{parentModel,childModel,parentEffort,childEffort})choice.DropDownClosed+=(s,e)=>ApplyPendingModels();
         if(initializationDesignPreview){banner.Text="界面预览 · 不会执行初始化";updateStatus.Text="";GoToConfigurationStep(FeaturesStep);}
         else Navigate("概览");
         Loaded+=async(s,e)=>{
@@ -451,7 +453,7 @@ public partial class MainWindow : Window {
     }
     void RefreshEfforts(ComboBox combo,string model,string fallback){if(combo==childEffort&&AutoAssign){combo.ItemsSource=new[]{AutoEffortLabel};combo.SelectedIndex=0;return;}CatalogModel entry;var values=modelCatalog.Models.TryGetValue((model??"").Trim(),out entry)?entry.Efforts:new string[0];var current=Convert.ToString(combo.SelectedItem);combo.ItemsSource=values;combo.SelectedItem=values.Contains(current)?current:values.Contains(fallback)?fallback:entry!=null&&values.Contains(entry.DefaultEffort)?entry.DefaultEffort:values.FirstOrDefault();}
     string Effort(ComboBox combo,string fallback){return Convert.ToString(combo.SelectedItem);}
-    void CheckModels(){try{if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);RefreshModelChoices();RefreshEfforts(parentEffort,parentModel.Text,"high");RefreshEfforts(childEffort,childModel.Text,"high");var p=Model(parentModel,Core.DefaultParentModel);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);modelCheck.Text=modelCatalog.Source+"\n"+modelCatalog.Check(p,Effort(parentEffort,Core.DefaultParentEffort))+"\n"+(subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:modelCatalog.Check(c,Effort(childEffort,Core.DefaultChildEffort))):"子代理未开启：跳过子模型检查。")+"\n能用哪些模型取决于你的账号。";}catch(Exception ex){modelCheck.Text=ex.Message;}}
+    void CheckModels(){try{if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);RefreshEfforts(parentEffort,parentModel.Text,"high");RefreshEfforts(childEffort,childModel.Text,"high");var p=Model(parentModel,Core.DefaultParentModel);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);modelCheck.Text=modelCatalog.Source+"\n"+modelCatalog.Check(p,Effort(parentEffort,Core.DefaultParentEffort))+"\n"+(subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:modelCatalog.Check(c,Effort(childEffort,Core.DefaultChildEffort))):"子代理未开启：跳过子模型检查。")+"\n能用哪些模型取决于你的账号。";}catch(Exception ex){modelCheck.Text=ex.Message;}}
     static string RenderedChoice(ComboBox combo,string raw){
         combo.ItemTemplate.Seal();
         var text=(TextBlock)combo.ItemTemplate.LoadContent();
@@ -467,13 +469,13 @@ public partial class MainWindow : Window {
         text.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding{Converter=converter});
         return new DataTemplate{VisualTree=text};
     }
-    void RefreshModelChoices(){
+    void RefreshModelChoices(bool keepSelections=false){
         foreach(var combo in new[]{parentModel,childModel}){
             var values=combo==parentModel?modelCatalog.ModelIds.ToArray():new[]{AutoAssignLabel}.Concat(modelCatalog.ModelIds).ToArray();
             var current=Convert.ToString(combo.SelectedItem);
-            if(current.Length==0)current=combo==parentModel?Core.DefaultParentModel:AutoAssignLabel;
+            if(!keepSelections&&current.Length==0)current=combo==parentModel?Core.DefaultParentModel:AutoAssignLabel;
             combo.ItemsSource=values;
-            combo.SelectedItem=values.Contains(current)?current:values.FirstOrDefault();
+            combo.SelectedItem=values.Contains(current)?current:keepSelections?null:values.FirstOrDefault();
         }
     }
     string Model(ComboBox input,string fallback){var value=Convert.ToString(input.SelectedItem);if(!modelCatalog.Models.ContainsKey(value))throw new InvalidOperationException("请从下拉框选择模型。");return value;}
@@ -572,6 +574,7 @@ public partial class MainWindow : Window {
     async Task BeginInitialization() {
         if(busy)return;
         if(browserToolsPreview){await PreviewBrowserToolInitialization();return;}
+        CancelModelRefresh();
         busy=true;activeOperation="initialize";banner.Text="正在检查初始化条件…";
         bool proceed=false,allowClose=false;deferInitializationClose=false;
         Dictionary<string,object> options=null;
@@ -840,6 +843,7 @@ public partial class MainWindow : Window {
             if(op=="relay-enable" && proxy==0)throw new InvalidOperationException("请先勾选上方的代理配置并选择端口。");
             if(op=="relay-enable")confirmationText="使用当前代理 "+new System.Net.IPEndPoint(System.Net.IPAddress.Parse(Core.Value(options,"proxyHost",Core.DefaultProxyHost)),proxy)+" 添加 chatgpt.com 的系统 hosts 映射，并安装随 Windows 启动的 CodexInitKitRelay 服务。关闭工具后继续转发，可在此关闭并移除。";
             if(confirm && !Confirm(title,confirmationText??Impact(op)))return;
+            CancelModelRefresh();
             if(configOperation)compatibilityAdvice="";
             if(coreOperation)desktopCoreAdvice="";
             if(initialize){lastInitializationOptions=new Dictionary<string,object>(options);lastInitializationOptions.Remove("allowCloseRunningApp");lastInitializationOptions.Remove("closeApprovedProcesses");lastInitializationOptions.Remove("deferDesktopComponents");incompleteInitializationStages=new string[0];initBrowserRepair=Convert.ToBoolean(options["browserRepair"]);initializationProgress.Reset(options,initGuard);initializationStarted=DateTime.UtcNow;}
@@ -890,6 +894,7 @@ public partial class MainWindow : Window {
         }
         finally {busy=false;activeOperation="";statusPercent.Visibility=Visibility.Collapsed;operationActivity.State="pending";operationActivity.Visibility=Visibility.Collapsed;progress.IsIndeterminate=false;if(op=="status"&&status==null){cliDetectionComplete=true;UpdateCliDetectionHint();}if(initialize)initializationRequest=null;UpdateBusyControls();}
         if(showInitializationResult){if(!initCancelled&&initExitCode==0&&initializationProgress.Outcome.Length==0){initExitCode=2;initError="未收到完整的执行摘要，未确认的步骤需检查后重试。";}RecoverInitializationResult(initExitCode,initError,initCancelled);initializationState=initCancelled?"cancelled":initExitCode==0?"complete":initExitCode==2?"partial":"failed";FinishRecord(initializationState,String.IsNullOrWhiteSpace(initError)?initializationSummary:initError);wizard=2;Navigate("初始化");RestoreInitializationWindow();if(!ShowInitializationResult(initExitCode,initError,initCancelled,initBrowserRepair))RestoreInitializationWindow();}
+        if(op=="status"&&receivedStatus)RefreshModelsInBackground();
         if(refreshStatus && !preview) await RefreshStatusQuietly();
         if((op=="rollback-selected"||op=="rollback-delete-all")&&!preview){await RefreshStatusQuietly();if(page=="备份与回滚")Navigate(page);}
     }

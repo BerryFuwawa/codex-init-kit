@@ -51,9 +51,8 @@ public sealed class CurrentModelSettings {
         result.ParentModel=Get(config,"model",result.ParentModel);result.ParentEffort=Get(config,"model_reasoning_effort",result.ParentEffort);
         result.ChildModel=Get(config,"agents.default_subagent_model",Get(managed,"model",result.ChildModel));
         result.ChildEffort=Get(config,"agents.default_subagent_reasoning_effort",Get(managed,"model_reasoning_effort",result.ChildEffort));
-        if(!ModelCatalog.ValidId(result.ParentModel)||!ModelCatalog.ValidId(result.ChildModel)||!ValidEffort(result.ParentEffort)||!ValidEffort(result.ChildEffort))throw new InvalidDataException("现有模型或思考强度格式无效，请先修正配置后重新打开工具。");
+        if(!ModelCatalog.ValidId(result.ParentModel)||!ModelCatalog.ValidId(result.ChildModel)||!Native.NativeOptions.ValidEffort(result.ParentEffort)||!Native.NativeOptions.ValidEffort(result.ChildEffort))throw new InvalidDataException("现有模型或思考强度格式无效，请先修正配置后重新打开工具。");
         return result;
     }
-    static bool ValidEffort(string value){return value!=null&&Regex.IsMatch(value,@"^[A-Za-z][A-Za-z0-9_-]{0,31}\z");}
 }
 }

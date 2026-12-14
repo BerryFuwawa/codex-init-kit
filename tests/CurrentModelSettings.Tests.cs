@@ -12,6 +12,19 @@ namespace CodexKit {
 public static class CurrentModelSettingsTests {
     static void Assert(bool value,string message){if(!value)throw new InvalidDataException(message);}
     static void Write(string path,string text){File.WriteAllText(path,text,new UTF8Encoding(false));}
+    static ModelCatalog ReadList(){
+        var replies=new[]{
+            "{\"id\":1,\"result\":{}}",
+            "{\"method\":\"unrelated\",\"params\":{}}",
+            "{\"id\":2,\"result\":{\"data\":[{\"id\":\"alias\",\"model\":\"gpt-6.3-astra\",\"hidden\":false,\"defaultReasoningEffort\":\"medium\",\"supportedReasoningEfforts\":[{\"reasoningEffort\":\"medium\"},{\"reasoningEffort\":\"persistent\"},{\"reasoningEffort\":\"persistent\"}]}],\"nextCursor\":\"page-2\"}}",
+            "{\"id\":3,\"result\":{\"data\":[{\"model\":\"gpt-6.2-sol\",\"defaultReasoningEffort\":\"ultra\"},{\"model\":\"gpt-5.6-terra\",\"hidden\":true},{\"model\":\"gpt-6.3-astra\"},{\"model\":\"future/model\",\"defaultReasoningEffort\":\"new_effort\"}],\"nextCursor\":null}}"
+        };
+        var output=new StringWriter();
+        var catalog=ModelListClient.Read(new StringReader(String.Join("\n",replies)),output);
+        var sent=output.ToString().Split(new[]{'\n'},StringSplitOptions.RemoveEmptyEntries).Select(Core.ReadJson).ToArray();
+        Assert(sent.Select(x=>(string)x["method"]).SequenceEqual(new[]{"initialize","initialized","model/list","model/list"})&&output.ToString().Contains("page-2"),"Missing handshake or pagination");
+        return catalog;
+    }
     public static void Run(string root) {
         var home=Path.Combine(root,"model-settings");Directory.CreateDirectory(home);
         var config=Path.Combine(home,"config.toml");var agents=Path.Combine(home,"AGENTS.md");
@@ -44,6 +57,14 @@ public static class CurrentModelSettingsTests {
         var hiddenOnly=ModelCatalog.Parse("{\"models\":[{\"slug\":\"gpt-6.2-astra\",\"visibility\":\"hide\"}]}");
         Assert(!hiddenOnly.Models.ContainsKey("gpt-6.2-astra")&&hiddenOnly.DisplayName("gpt-6.2-sol")=="GPT 6.2 Sol（内置）","An all-hidden cache lost exclusions during fallback");
         Assert(catalog.DisplayName(current.ChildModel)==current.ChildModel,"Saved custom model incorrectly marked as built in");
+        var live=ReadList();
+        Assert(live.ModelIds.Take(2).SequenceEqual(new[]{"gpt-6.3-astra","gpt-6.2-sol"})&&!live.Models.ContainsKey("gpt-5.6-terra")&&!live.Models.ContainsKey("alias"),"Hidden, duplicate or alias leaked");
+        Assert(live.Models["gpt-6.3-astra"].Efforts.SequenceEqual(new[]{"medium","persistent"})&&live.DisplayName("gpt-6.2-sol")=="GPT 6.2 Sol"&&live.DisplayName("gpt-6-astra").EndsWith("（内置）"),"Live model precedence or efforts lost");
+        foreach(var response in new[]{"{\"data\":[]}","{\"data\":[{\"model\":\"bad model\"}]}","{\"data\":[{\"model\":\"only-hidden\",\"hidden\":true}]}","{}"}){
+            bool failed=false;
+            try{ModelListClient.Read(new StringReader("{\"id\":1,\"result\":{}}\n{\"id\":2,\"result\":"+response+"}"),new StringWriter());}catch(InvalidDataException){failed=true;}
+            Assert(failed,"Empty or invalid response replaced local choices");
+        }
         Write(config,"model = \"bad model\"\n");bool rejected=false;try{CurrentModelSettings.Load(home);}catch(InvalidDataException){rejected=true;}
         Assert(rejected,"Invalid current model silently became a default");
     }
@@ -54,6 +75,9 @@ public static class CurrentModelSettingsTests {
         var before=File.ReadAllText(config);var previous=Environment.GetEnvironmentVariable("CODEX_HOME",EnvironmentVariableTarget.Process);
         try {
             Environment.SetEnvironmentVariable("CODEX_HOME",home,EnvironmentVariableTarget.Process);
+            var offline=ModelListClient.Load(null,false,System.Threading.CancellationToken.None);
+            Assert(offline.Models.Values.All(x=>x.Source==ModelSource.BuiltIn)&&offline.Models["gpt-6.3-astra"].Efforts.Contains("persistent"),"Offline setup needs a local CLI or network");
+            Assert(ModelCatalog.Parse("{\"models\":[]}").Source==ModelCatalog.Preset().Source,"Empty cache reported as available");
             var window=new MainWindow(false);
             try {
                 var flags=BindingFlags.Instance|BindingFlags.NonPublic;var type=window.GetType();
@@ -79,6 +103,9 @@ public static class CurrentModelSettingsTests {
                 childEffort.SelectedItem="xhigh";
                 Assert(limit.IsEnabled,"Manual assignment does not allow editing the concurrent subagent limit");
                 limit.Text="4";
+                window.ApplyModelCatalog(ReadList());
+                Assert(Equals(combo("parentModel").SelectedItem,"gpt-6.2-sol")&&Equals(parentEffort.SelectedItem,"ultra")&&Equals(combo("childModel").SelectedItem,"gpt-6.2-astra")&&Equals(childEffort.SelectedItem,"xhigh")&&limit.Text=="4","Refresh changed manual selections");
+                Assert(combo("parentModel").Items.Contains("future/model")&&!combo("childModel").Items.Contains("gpt-5.6-terra"),"New model or exclusion missing from pickers");
 
                 var selected=(Dictionary<string,object>)optionsMethod.Invoke(window,null);
                 var selectedPort=(int)type.GetMethod("Port",flags).Invoke(window,null);
@@ -94,6 +121,15 @@ public static class CurrentModelSettingsTests {
                 Write(config,before);
                 combo("childModel").SelectedItem="自动指派";
                 Assert(!childEffort.IsEnabled&&Equals(childEffort.SelectedItem,"由父模型决定")&&limit.IsEnabled&&limit.Text=="4","Automatic assignment changed the limit or unlocked its effort");
+                window.ApplyModelCatalog(ReadList());
+                Assert(!childEffort.IsEnabled&&Equals(combo("childModel").SelectedItem,"自动指派")&&limit.Text=="4","Refresh broke automatic assignment");
+                combo("parentModel").SelectedItem="gpt-6.3-astra";
+                parentEffort.SelectedItem="persistent";
+                selected=(Dictionary<string,object>)optionsMethod.Invoke(window,null);
+                Assert(Equals(selected["parentEffort"],"persistent"),"Live effort cannot be selected");
+                combo("parentModel").SelectedItem="future/model";
+                window.ApplyModelCatalog(ModelCatalog.Preset());
+                Assert(Equals(combo("parentModel").SelectedItem,"future/model")&&Equals(parentEffort.SelectedItem,"new_effort"),"Missing model lost when falling back");
                 const string resetLabel="恢复默认模型设置";
                 foreach(var tab in new[]{0,1}){
                     type.GetField("configurationTab",flags).SetValue(window,tab);
@@ -196,11 +232,19 @@ public static class CurrentModelSettingsTests {
                     "Saving disabled reset defaults would enable subagents, keep manual assignment, or install LUNA rules");
                 Assert((int)type.GetField("wizard",flags).GetValue(window)==0&&File.ReadAllText(config)==savedConfig&&File.ReadAllText(agents)==savedRules,
                     "Reset navigated away from editable settings or saved configuration before confirmation");
+                combo("parentModel").SelectedItem="gpt-5.6-terra";
+                combo("childModel").SelectedItem="gpt-5.6-terra";
+                window.ApplyModelCatalog(ReadList());
+                Assert(combo("parentModel").SelectedItem==null&&Equals(combo("childModel").SelectedItem,"自动指派"),"Refresh silently substituted a hidden model or blocked disabled subagents");
+                combo("parentModel").SelectedItem="gpt-6.3-astra";
+                Assert(Equals(combo("parentEffort").SelectedItem,"medium"),"Reselecting a visible model failed");
             } finally {window.Close();}
             Write(config,"model = 'gpt-5.5'\n[agents]\ndefault_subagent_model = 'gpt-6-luna'\n");
             var cache=Path.Combine(home,"models_cache.json");
             Write(cache,"{\"models\":[{\"slug\":\"gpt-6.2-astra\",\"visibility\":\"list\",\"default_reasoning_level\":\"low\",\"supported_reasoning_levels\":[{\"effort\":\"low\"}]},{\"slug\":\"gpt-6-luna\",\"visibility\":\"hide\",\"supported_reasoning_levels\":[{\"effort\":\"high\"}]}]}");
             try{
+                var cached=ModelListClient.Load(null,true,new System.Threading.CancellationToken(true));
+                Assert(cached.Models["gpt-6.2-astra"].Efforts.SequenceEqual(new[]{"low"})&&!cached.Models.ContainsKey("gpt-6-luna"),"Cancelled query lost local model metadata or exclusions");
                 var filtered=new MainWindow(false);
                 try{
                     var flags=BindingFlags.Instance|BindingFlags.NonPublic;

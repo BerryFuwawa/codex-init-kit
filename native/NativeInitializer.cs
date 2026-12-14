@@ -10,11 +10,14 @@ public sealed class NativeInitializer {
     public object Status(){paths.Validate();var app=DesktopOptional();return new{version=NativeData.Version,home=paths.Home,config=File.Exists(paths.Config),proxy=File.Exists(paths.Env)?NativeData.Read(paths.Env):null,agents=File.Exists(paths.Agents),rtk=new NativeRtk(paths,services).Find(),desktop=app==null?null:app.FullName,processes=services.Processes.List(paths,app),userCli=services.Registry.Get("CODEX_CLI_PATH"),userHost=services.Registry.Get("CODEX_CODE_MODE_HOST_PATH"),machineCli=services.Registry.GetMachine("CODEX_CLI_PATH"),machineHost=services.Registry.GetMachine("CODEX_CODE_MODE_HOST_PATH")};}
     public object Preflight(){paths.Validate();var app=DesktopOptional();return new{home=paths.Home,desktop=app==null?null:app.FullName,processes=services.Processes.List(paths,app)};}
     public static string Config(NativePaths p,NativeOptions o){
+        var efforts=new List<string>(NativeOptions.StandardEfforts);
+        if(!efforts.Contains(o.ParentEffort))efforts.Add(o.ParentEffort);
+        if(o.DesktopProfile&&!o.ChildAutoAssign&&!efforts.Contains(o.ChildEffort))efforts.Add(o.ChildEffort);
         var lines=new List<string>{
             "# Codex initialization defaults",
             "model = "+NativeData.Json.Serialize(o.ParentModel),
             "model_reasoning_effort = "+NativeData.Json.Serialize(o.ParentEffort),
-            "","[desktop]","enabled-reasoning-efforts = [\"low\", \"medium\", \"high\", \"xhigh\", \"max\", \"ultra\"]"
+            "","[desktop]","enabled-reasoning-efforts = ["+String.Join(", ",efforts.Select(x=>NativeData.Json.Serialize(x)))+"]"
         };
         if(o.Folder)lines.Add("projectlessWorkspaceRoot = "+NativeData.Json.Serialize(Path.Combine(p.Workspace,"Conversations")));
         lines.AddRange(new[]{"","[features]","context_management.experimental_mode = true"});

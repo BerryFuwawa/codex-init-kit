@@ -217,6 +217,7 @@ public partial class MainWindow {
                                 PresentResultDialog(CreatePlaywrightExtensionDialog(false,true));
                                 return;
                             }
+                            CancelModelRefresh();
                             wizard=1;
                             Navigate("初始化");
                         }catch(Exception ex){Error(ex);}

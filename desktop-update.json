@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.7",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.7/CodexInitKit.exe",
-    "sha256":  "3fb76c774d04cba236e97940928a4014f705a37d29b2e248087394ed52cb7792",
-    "notes":  "加快状态读取和初始化检查。官方独立 CLI 首次启动超时或更新目录暂时被占用时自动重试，验证失败时保留旧版。"
+    "version":  "2.4.8",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.8/CodexInitKit.exe",
+    "sha256":  "ca0bc7cb3e60368c75a49718b61cd198791dfafe5acad4168fe0e38086112fbc",
+    "notes":  "后台刷新模型和思考强度，查询失败时可继续使用本机缓存和内置列表。新增 GPT 6.3 Astra，修复 Persistent 思考强度无法保存的问题。"
 }

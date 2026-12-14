@@ -13,7 +13,7 @@ using System.Web.Script.Serialization;
 namespace CodexKit.Native {
 public static class NativeRuntime { public static void Configure(){AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling",false);AppContext.SetSwitch("Switch.System.IO.BlockLongPaths",false);} }
 public static class NativeData {
-    public const string Version="2.4.7";
+    public const string Version="2.4.8";
     public static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
     public static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=32*1024*1024};
     public static string Resource(string name){using(var s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Native."+name)){if(s==null)throw new FileNotFoundException("缺少内嵌资源："+name);using(var r=new StreamReader(s,Utf8,true))return r.ReadToEnd();}}
@@ -48,6 +48,8 @@ public sealed class NativePaths {
 }
 public sealed class NativeOptions {
     public const long DefaultMaxConcurrentSubagents=6, MaxSupportedConcurrentSubagents=long.MaxValue-1;
+    internal static readonly string[] StandardEfforts={"low","medium","high","xhigh","max","ultra"};
+    public static bool ValidEffort(string value){return value!=null&&Regex.IsMatch(value,@"^[A-Za-z][A-Za-z0-9_-]{0,31}\z");}
     public long MaxConcurrentSubagents=DefaultMaxConcurrentSubagents;
     public bool Confirm,AllowClose,Folder=true,Subagents=true,Cua=true,Proxy=true;
     public bool ChildAutoAssign,DesktopProfile,AntiOverDefense=true,WorkJournal=true,CommandLineFirst=true,OpenSourceReference=true,Memories=true;
@@ -63,7 +65,8 @@ public sealed class NativeOptions {
         if(Proxy&&(ProxyPort<1||ProxyPort>65535))throw new ArgumentException("代理端口须为 1–65535。");
         if(Proxy){var h=ProxyHost.Trim().Trim('[',']');if(String.IsNullOrEmpty(h)||Uri.CheckHostName(h)==UriHostNameType.Unknown||h.Contains("/"))throw new ArgumentException("代理 IP／主机名无效。");}
         foreach(var model in new[]{ParentModel,ChildModel})if(!Regex.IsMatch(model??"",@"^[A-Za-z0-9][A-Za-z0-9._/:+-]{0,127}$"))throw new ArgumentException("模型 ID 无效。");
-        foreach(var effort in new[]{ParentEffort,ChildEffort})if(!new[]{"low","medium","high","xhigh","max","ultra"}.Contains(effort))throw new ArgumentException("思考强度无效。");
+        foreach(var effort in new[]{ParentEffort,ChildEffort})
+            if(DesktopProfile?!ValidEffort(effort):!StandardEfforts.Contains(effort))throw new ArgumentException("思考强度无效。");
         if(DesktopProfile&&(MaxConcurrentSubagents<(Subagents?1:0)||MaxConcurrentSubagents>MaxSupportedConcurrentSubagents))throw new ArgumentException("子代理并发上限必须是有效的整数。");
     }
 }

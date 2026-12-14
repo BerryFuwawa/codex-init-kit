@@ -17,7 +17,7 @@ using System.Net.Sockets;
 
 namespace CodexKit {
 public static class Core {
-public const string Version = "2.4.7";
+public const string Version = "2.4.8";
     public const string Repository = "BerryFuwawa/codex-init-kit";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInitKit", "Desktop");
     public static string NetworkSettingsPath {get{return Path.Combine(Root,"network.json");}}
@@ -35,7 +35,6 @@ public const string Version = "2.4.7";
             && value>=1 && value<=MaxSupportedConcurrentSubagents;
     }
     static readonly Regex ModelIdPattern = new Regex("^[A-Za-z0-9][A-Za-z0-9._/:+-]{0,127}$", RegexOptions.CultureInvariant);
-    static readonly Regex EffortPattern = new Regex("^[A-Za-z][A-Za-z0-9_-]{0,31}$", RegexOptions.CultureInvariant);
     public static string Sid { get { return WindowsIdentity.GetCurrent().User.Value; } }
     public static bool Admin { get { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); } }
     public static string Hash(string path) { using(var s=File.OpenRead(path)) using(var h=SHA256.Create()) return BitConverter.ToString(h.ComputeHash(s)).Replace("-", "").ToLowerInvariant(); }
@@ -83,7 +82,7 @@ public const string Version = "2.4.7";
         var text=value as string;
         if(text==null || String.IsNullOrWhiteSpace(text)) throw new ArgumentException("选项 "+key+" 必须为有效文本。");
         if((key=="parentModel" || key=="childModel") && !ModelIdPattern.IsMatch(text)) throw new ArgumentException("选项 "+key+" 的模型 ID 无效。");
-        if((key=="parentEffort" || key=="childEffort") && !EffortPattern.IsMatch(text)) throw new ArgumentException("选项 "+key+" 的思考强度无效。");
+        if((key=="parentEffort" || key=="childEffort") && !Native.NativeOptions.ValidEffort(text)) throw new ArgumentException("选项 "+key+" 的思考强度无效。");
         return text;
     }
     public static string NormalizeProxyHost(string value) {
