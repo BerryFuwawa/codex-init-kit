@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.8",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.8/CodexInitKit.exe",
-    "sha256":  "ca0bc7cb3e60368c75a49718b61cd198791dfafe5acad4168fe0e38086112fbc",
-    "notes":  "后台刷新模型和思考强度，查询失败时可继续使用本机缓存和内置列表。新增 GPT 6.3 Astra，修复 Persistent 思考强度无法保存的问题。"
+    "version":  "2.4.9",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.9/CodexInitKit.exe",
+    "sha256":  "5a11ab7e5ed3417f89d9a852a8ad1dafce229aad82adea9bbf91090f8b664e3f",
+    "notes":  "首次设置 Playwright 时可取消本次安装。修复 ChatGPT 退出时偶发的初始化中断和桌面版更新成功后日志误报失败的问题。"
 }

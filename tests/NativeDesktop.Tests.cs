@@ -192,6 +192,23 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             Assert(safeRemainder.Run(NativeDesktopWorkflow.Options(deferred,10808),true)==2&&afterPreflight.Process.Requested==0
                 &&!afterPreflight.Trace.Contains("guard")&&!Core.WorkerNeedsAdmin("initialize",true,deferred),"Upgrade finishing during preflight still needs a safe, non-elevated partial run");
         });
+        Check("官网安装器清理安装包和商店组件",()=>{
+            var dir=Path.Combine(root,"installer-cleanup");Directory.CreateDirectory(dir);
+            NativeData.Write(Path.Combine(dir,"ChatGPT Installer.exe"),"fixture");
+            NativeData.Write(Path.Combine(dir,"Microsoft.Services.Store.winmd"),"fixture");
+            OfficialDesktopInstaller.Cleanup(dir);
+            Assert(!Directory.Exists(dir),"Temporary installer metadata left the directory occupied");
+            OfficialDesktopInstaller.Cleanup(dir);
+        });
+        Check("桌面更新中文摘要保留版本号与真实状态",()=>{
+            var before=new Version("26.1209.5187.0");var after=new Version("26.1212.2500.0");
+            var summary=OfficialDesktopInstaller.UpdateAction+"："+OfficialDesktopInstaller.DescribeResult(before,after,()=>{}).Message;
+            var progress=new InitializationProgress();progress.Reset(Settings(),false);
+            progress.Finish(new Dictionary<string,object>{{"summary",summary},{"state","complete"}});
+            Assert(progress.Summary==summary,"Completed desktop update appeared as a failure: "+progress.Summary);
+            var failure="前置检查：无法核验 ChatGPT（PID 123）的路径或启动时间。";
+            Assert(DesktopLocalization.TranslateText(failure,true)==failure,"Missing PID in process failure");
+        });
         Check("官网安装器按已安装版本核对更新结果",()=>{
             var before=new Version("26.1201.5006.0");
             var after=new Version("26.1209.2433.0");

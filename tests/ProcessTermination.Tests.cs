@@ -10,7 +10,36 @@ internal static class ProcessTerminationTests {
         public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop d,IEnumerable<ProcessIdentity> tracked,int timeout){Tracked=tracked.ToList();Require(timeout==10000,"wrong confirmation timeout");return Remaining.ToList();}
     }
     static string Failure(Action body){try{body();}catch(Exception ex){return ex.Message;}throw new InvalidDataException("Expected termination failure");}
+    static void VerifyIdentityReadDuringExit(bool exit){
+        var start=new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"cmd.exe"),"/d /q"){
+            UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true
+        };
+        using(var child=System.Diagnostics.Process.Start(start)){
+            try{
+                var ticket=P(child.Id,0,start.FileName,session:child.SessionId,started:child.StartTime.ToUniversalTime().Ticks);
+                bool queried=false;
+                var provider=new WindowsNativeProcesses();
+                provider.ReadIdentity=row=>{
+                    queried=true;
+                    if(exit)child.StandardInput.Close();
+                    throw new InvalidOperationException("无法读取目标进程的路径或启动时间。");
+                };
+                if(exit){
+                    provider.Terminate(ticket);
+                    Require(queried&&child.WaitForExit(1500),"An exiting target was not confirmed");
+                }else{
+                    var message=Failure(()=>provider.Terminate(ticket));
+                    Require(queried&&!child.HasExited&&message.Contains("PID "+ticket.Id)&&message.Contains("路径或启动时间"),"Live target lost identity or diagnostic");
+                }
+            }finally{
+                if(!child.HasExited)child.StandardInput.Close();
+                if(!child.WaitForExit(2000))child.Kill();
+            }
+        }
+    }
     internal static void Run(Action<string,Action> check){
+        check("process_missing_identity_after_exit",()=>VerifyIdentityReadDuringExit(true));
+        check("process_missing_identity_while_alive",()=>VerifyIdentityReadDuringExit(false));
         var paths=new NativePaths{Home=@"C:\fixture\home",LocalData=@"C:\fixture\local",UserTools=@"C:\fixture\tools",Documents=@"C:\fixture\docs"};var app=new OfficialDesktop{Install=@"C:\official"};
         var main=P(1,0,@"C:\official\app\ChatGPT.exe");var child=P(2,1,Path.Combine(paths.RuntimeRoot,"id","bin","node.exe"));var relocated=P(3,1,Path.Combine(paths.LocalData,"OpenAI","Codex","bin","id","codex.exe"));var companion=P(4,3,Path.Combine(paths.Home,"packages","standalone","current","bin","codex-code-mode-host.exe"));
         var inventory=new[]{main,child,relocated,companion,P(5,0,Path.Combine(paths.Home,"packages","standalone","current","bin","codex.exe")),P(6,0,@"C:\other\ChatGPT.exe"),P(7,1,@"C:\other\node.exe"),P(8,0,Path.Combine(paths.RuntimeRoot,"id","bin","node.exe")),P(9,0,main.Path,"other-user"),P(10,0,main.Path,"fixture",8),P(11,1,@"C:\other\chrome.exe"),P(12,0,@"C:\official\app\codex-command-runner.exe")};

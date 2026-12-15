@@ -27,6 +27,13 @@ internal static class OfficialDesktopInstaller {
         NativeOfficialSignature.VerifyMicrosoftInstaller(path);
     }
 
+    internal static void Cleanup(string directory){
+        if(!Directory.Exists(directory))return;
+        File.Delete(Path.Combine(directory,"ChatGPT Installer.exe"));
+        File.Delete(Path.Combine(directory,"Microsoft.Services.Store.winmd"));
+        Directory.Delete(directory);
+    }
+
     internal static Version InstalledVersion(){
         try{return new Version(new WindowsNativeDesktop().Discover().Version);}
         catch(FileNotFoundException){return null;}
@@ -170,7 +177,7 @@ public partial class MainWindow {
                 }
                 return;
             }finally{
-                try{if(File.Exists(installer))File.Delete(installer);if(Directory.Exists(directory))Directory.Delete(directory);}
+                try{OfficialDesktopInstaller.Cleanup(directory);}
                 catch(IOException ex){RecordUiError(ex,false);}
                 catch(UnauthorizedAccessException ex){RecordUiError(ex,false);}
             }

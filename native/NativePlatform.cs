@@ -116,7 +116,21 @@ public sealed class WindowsNativeProcesses:INativeProcesses {
             using(var query=new ManagementObjectSearcher("SELECT * FROM Win32_Process WHERE ProcessId="+expected.Id))using(var values=query.Get()){
                 if(p.HasExited)return;var rows=values.Cast<ManagementObject>().ToArray();
                 if(rows.Length!=1){foreach(var row in rows)row.Dispose();if(ConfirmExited(p))return;throw new InvalidOperationException("仍在运行，无法核验进程身份："+expected.Name+"（PID "+expected.Id+"）。初始化已停止。");}
-                using(var row=rows[0]){var current=ReadIdentity(row);if(p.HasExited)return;if(!SameIdentity(expected,current))throw new InvalidOperationException("进程已变化，停止强制结束："+expected.Name+"（PID "+expected.Id+"）。");}
+                using(var row=rows[0]){
+                    ProcessIdentity current;
+                    try{current=ReadIdentity(row);}
+                    catch(InvalidOperationException ex){
+                        // The desktop process can exit while WMI is still returning its row.
+                        if(ConfirmExited(p))return;
+                        throw TerminationFailure(expected,"核验目标进程",ex);
+                    }
+                    catch(UnauthorizedAccessException ex){
+                        if(ConfirmExited(p))return;
+                        throw TerminationFailure(expected,"核验目标进程",ex);
+                    }
+                    if(p.HasExited)return;
+                    if(!SameIdentity(expected,current))throw new InvalidOperationException("进程已变化，停止强制结束："+expected.Name+"（PID "+expected.Id+"）。");
+                }
             }
             if(!p.HasExited)p.Kill();
         }catch(ManagementException ex){if(!ConfirmExited(p))throw TerminationFailure(expected,"强制结束",ex);}

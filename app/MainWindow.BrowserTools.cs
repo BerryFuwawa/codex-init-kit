@@ -290,7 +290,7 @@ public partial class MainWindow {
         tokenTitle.Margin=new Thickness(0);
         tokenHeading.Children.Add(tokenTitle);
         tokenSection.Children.Add(tokenHeading);
-        tokenSection.Children.Add(T("安装后点击「Playwright Extension」图标，在 Token 区域点右侧复制按钮，再粘贴到下方。",12,MutedBrush));
+        tokenSection.Children.Add(T("点击「Playwright Extension」图标，复制 Token 并粘贴到下方。",12,MutedBrush));
         tokenSection.Children.Add(tokenBox);
         var tokenActions=new WrapPanel{Margin=new Thickness(0,4,0,0)};
         var tokenStatus=T("",12,MutedBrush);
@@ -356,7 +356,16 @@ public partial class MainWindow {
         StylePlaywrightBrowserButton(firefox,"准备 Firefox");
         firefox.IsEnabled=canPrepareFirefox;
         setup.Children.Add(firefox);
-        var next=Button(duringInitialization?"下一步":"关闭",()=>{
+        if(requiredForReview&&playwrightInstallation==BrowserToolInstallation.None&&playwrightCli.IsChecked==true){
+            actions.Children.Add(Button("本次不安装",()=>{
+                playwrightCli.IsChecked=false;
+                banner.Text="本次不安装 Playwright CLI，其他选择已保留。";
+                Motion.Close(dialog,false,preview);
+            },false));
+        }
+        var close=Button("关闭",()=>Motion.Close(dialog,false,preview),!duringInitialization);
+        actions.Children.Add(close);
+        var next=Button(duringInitialization?"下一步":"保存并关闭",()=>{
             var choice=browsers.SingleOrDefault(item=>item.IsChecked==true);
             if(choice==null)return;
             var value=(string)choice.Tag;
@@ -377,11 +386,15 @@ public partial class MainWindow {
         Action<bool> updateNext=verified=>{
             var browser=selected();
             bool needsToken=PlaywrightCredentials.UsesExtension(browser);
-            next.IsEnabled=!verifying&&browser.Length>0&&(!needsToken||!tokenTyped&&(verified||!requiredForReview));
+            next.IsEnabled=!verifying&&browser.Length>0&&(!needsToken||!tokenTyped&&verified);
+            if(!duringInitialization){
+                close.Visibility=next.IsEnabled?Visibility.Collapsed:Visibility.Visible;
+                next.Visibility=next.IsEnabled?Visibility.Visible:Visibility.Collapsed;
+            }
             if(requiredForReview){
-                preferenceStatus.Text=browser.Length==0?"请先选择首选浏览器。Chrome 或 Edge 还需要验证令牌连接。"
-                    :needsToken&&!verified?"验证通过后，点击「关闭」返回，再点「查看变更」。"
-                    :"点击「关闭」保存选择，然后再点「查看变更」。";
+                preferenceStatus.Text=browser.Length==0?"请选择首选浏览器。使用 Chrome 或 Edge 还需验证连接。"
+                    :needsToken&&!verified?"「关闭」只返回模型设置，再点「查看变更」仍需验证连接。"
+                    :"点击「保存并关闭」，再点「查看变更」。";
                 preferenceStatus.Foreground=browser.Length==0?MorandiTheme.Warning:MutedBrush;
             }
         };
@@ -655,6 +668,17 @@ public partial class MainWindow {
         }
     }
 
+    static bool? PressPlaywrightDialogButton(Window dialog,Button button){
+        if(!button.IsEnabled||button.Visibility!=Visibility.Visible)
+            throw new InvalidOperationException("无法点击浏览器设置按钮："+button.Content);
+        dialog.ShowActivated=false;
+        dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+        dialog.Left=-20000;
+        dialog.Top=-20000;
+        dialog.ContentRendered+=(s,e)=>button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        return dialog.ShowDialog();
+    }
+
     void VerifyPlaywrightChoiceBeforeReview(string directory){
         folderManagement.IsChecked=false;
         cliNative.IsChecked=true;
@@ -666,9 +690,12 @@ public partial class MainWindow {
         int opened=0;
         PresentInitializationDialog=dialog=>{
             opened++;
-            var close=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"关闭"));
+            var buttons=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).ToArray();
+            var close=buttons.Single(b=>Equals(b.Content,"关闭"));
+            var save=buttons.Single(b=>Equals(b.Content,"保存并关闭"));
+            var skip=buttons.Single(b=>Equals(b.Content,"本次不安装"));
             var browsers=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)dialog.Content).ToArray();
-            if(dialog.Title!=PlaywrightExtensionTitle||close.IsEnabled||browsers.Any(browser=>browser.IsChecked==true))
+            if(dialog.Title!=PlaywrightExtensionTitle||!close.IsEnabled||save.IsEnabled||browsers.Any(browser=>browser.IsChecked==true))
                 throw new InvalidOperationException("未选浏览器时，查看变更应弹出必选提示。");
             if(opened==1){
                 SaveBrowserToolView(directory,"11-查看变更前选择浏览器",null,dialog);
@@ -677,7 +704,7 @@ public partial class MainWindow {
                 SaveBrowserToolView(directory,"12-填写令牌",null,sample);
                 var firefox=CreatePlaywrightExtensionDialog(false,true);
                 InitializationFlowTests.Descendants<RadioButton>((DependencyObject)firefox.Content).Last().IsChecked=true;
-                var firefoxClose=InitializationFlowTests.Descendants<Button>((DependencyObject)firefox.Content).Single(b=>Equals(b.Content,"关闭"));
+                var firefoxClose=InitializationFlowTests.Descendants<Button>((DependencyObject)firefox.Content).Single(b=>Equals(b.Content,"保存并关闭"));
                 var firefoxToken=InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)firefox.Content).Single();
                 if(!firefoxClose.IsEnabled||((FrameworkElement)firefoxToken.Parent).Visibility!=Visibility.Collapsed)
                     throw new InvalidOperationException("Firefox 不应要求扩展令牌。");
@@ -686,28 +713,28 @@ public partial class MainWindow {
             browsers[0].IsChecked=true;
             var token=InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)dialog.Content).Single();
             var verify=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"验证连接"));
-            if(close.IsEnabled||previewPreferredBrowser.Length!=0)
+            if(save.IsEnabled||previewPreferredBrowser.Length!=0)
                 throw new InvalidOperationException("Chrome 的令牌通过验证前不能继续。");
             token.Password="PLAYWRIGHT_MCP_EXTENSION_TOKEN=preview-token";
-            if(close.IsEnabled)throw new InvalidOperationException("仅填写令牌不代表连接已经验证。");
-            VerifyPlaywrightTokenHelp(directory,dialog,token,close);
+            if(save.IsEnabled)throw new InvalidOperationException("仅填写令牌不代表连接已经验证。");
+            if(opened==2||opened==3){
+                if(PressPlaywrightDialogButton(dialog,opened==2?close:skip)!=false||token.Password.Length!=0||previewPreferredBrowser.Length!=0)
+                    throw new InvalidOperationException("退出未验证的浏览器设置应清空输入框且不保存选择。");
+                return;
+            }
+            VerifyPlaywrightTokenHelp(directory,dialog,token,save);
             previewPlaywrightVerificationSucceeds=false;
             try{
                 verify.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                if(close.IsEnabled||previewVerifiedPlaywrightBrowsers.Contains("chrome")||
+                if(!close.IsEnabled||save.IsEnabled||previewVerifiedPlaywrightBrowsers.Contains("chrome")||
                     !InitializationFlowTests.Descendants<TextBlock>((DependencyObject)dialog.Content).Any(t=>t.Text.StartsWith("连接未通过")))
                     throw new InvalidOperationException("连接验证失败后不应允许继续。");
             }finally{previewPlaywrightVerificationSucceeds=true;}
             verify.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             var verifiedStatus=InitializationFlowTests.Descendants<TextBlock>((DependencyObject)dialog.Content).Any(t=>t.Text.Contains("✓ 连接已验证")&&t.Foreground==MorandiTheme.Success);
-            if(!close.IsEnabled||token.Password.Length!=0||!verifiedStatus)
-                throw new InvalidOperationException("验证成功后应显示绿勾、清空输入框并允许继续（关闭："+close.IsEnabled+"，输入为空："+(token.Password.Length==0)+"，绿勾："+verifiedStatus+"）。");
-            dialog.ShowActivated=false;
-            dialog.WindowStartupLocation=WindowStartupLocation.Manual;
-            dialog.Left=-20000;
-            dialog.Top=-20000;
-            dialog.ContentRendered+=(s,e)=>close.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            if(dialog.ShowDialog()!=true)throw new InvalidOperationException("浏览器选择未保存。");
+            if(!save.IsEnabled||token.Password.Length!=0||!verifiedStatus)
+                throw new InvalidOperationException("验证成功后应显示绿勾、清空输入框并允许继续。");
+            if(PressPlaywrightDialogButton(dialog,save)!=true)throw new InvalidOperationException("浏览器选择未保存。");
             SaveBrowserToolView(directory,"13-令牌验证通过",null,CreatePlaywrightExtensionDialog(false,true));
         };
         try{
@@ -715,10 +742,22 @@ public partial class MainWindow {
             if(wizard!=0||opened!=1||!PlaywrightNeedsBrowserChoice())
                 throw new InvalidOperationException("取消浏览器设置后不应进入查看变更。");
             review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            if(wizard!=0||opened!=2||previewPreferredBrowser!="chrome"||PlaywrightNeedsBrowserChoice())
+            if(wizard!=0||opened!=2||playwrightCli.IsChecked!=true||!PlaywrightNeedsBrowserChoice())
+                throw new InvalidOperationException("直接关闭不得取消安装或跳过验证。");
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=0||opened!=3||playwrightCli.IsChecked!=false||(bool)Options()["playwrightCli"]||chromeDevToolsMcp.IsChecked!=true)
+                throw new InvalidOperationException("本次不安装应仅取消 Playwright CLI。");
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=1||opened!=3)throw new InvalidOperationException("取消安装后应能查看其他变更。");
+            wizard=0;
+            playwrightCli.IsChecked=true;
+            GoToConfigurationStep(ModelsStep);
+            review=InitializationFlowTests.Descendants<Button>((DependencyObject)Content).Single(b=>Equals(b.Content,"查看变更"));
+            review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if(wizard!=0||opened!=4||previewPreferredBrowser!="chrome"||PlaywrightNeedsBrowserChoice())
                 throw new InvalidOperationException("保存后应留在模型设置，等待再次点击查看变更。");
             review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            if(wizard!=1||opened!=2)throw new InvalidOperationException("已有浏览器偏好时应直接进入查看变更。");
+            if(wizard!=1||opened!=4)throw new InvalidOperationException("已有浏览器偏好时应直接进入查看变更。");
             VerifyInstalledPlaywrightNeedsVerification();
         }finally{PresentInitializationDialog=null;}
     }
@@ -735,12 +774,11 @@ public partial class MainWindow {
         bool opened=false;
         try{
             PresentInitializationDialog=dialog=>{
-                var close=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"关闭"));
-                var help=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"帮助我"));
-                if(dialog.Title!=PlaywrightExtensionTitle||close.IsEnabled||!help.IsEnabled)
+                var buttons=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).ToArray();
+                if(dialog.Title!=PlaywrightExtensionTitle||buttons.Any(b=>Equals(b.Content,"本次不安装"))
+                    ||buttons.Single(b=>Equals(b.Content,"保存并关闭")).IsEnabled||!buttons.Single(b=>Equals(b.Content,"帮助我")).IsEnabled)
                     throw new InvalidOperationException("旧版 Playwright 缺少验证时应打开浏览器设置。");
-                opened=true;
-                dialog.Close();
+                opened=PressPlaywrightDialogButton(dialog,buttons.Single(b=>Equals(b.Content,"关闭")))==false;
             };
             review.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             if(!opened||wizard!=0)throw new InvalidOperationException("旧版 Playwright 缺少验证时不应进入查看变更。");
@@ -779,7 +817,7 @@ public partial class MainWindow {
         var dialog=CreatePlaywrightExtensionDialog();
         var buttons=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).ToArray();
         if(!buttons.Select(button=>button.Content as string??System.Windows.Automation.AutomationProperties.GetName(button))
-            .SequenceEqual(new[]{"Chrome 扩展","Edge 扩展","准备 Firefox","帮助我","验证连接","下一步"}))
+            .SequenceEqual(new[]{"Chrome 扩展","Edge 扩展","准备 Firefox","帮助我","验证连接","关闭","下一步"}))
             throw new InvalidOperationException("扩展弹窗缺少浏览器按钮或下一步。");
         var browsers=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)dialog.Content).ToArray();
         if(!browsers.Select(System.Windows.Automation.AutomationProperties.GetName).SequenceEqual(new[]{"Chrome","Edge","Firefox"})
@@ -788,12 +826,11 @@ public partial class MainWindow {
         browsers[1].IsChecked=true;
         if(browsers.Count(browser=>browser.IsChecked==true)!=1||previewPreferredBrowser!="chrome")
             throw new InvalidOperationException("Playwright 首选浏览器应单选，并在确认后更新。");
-        dialog.ShowActivated=false;
-        dialog.WindowStartupLocation=WindowStartupLocation.Manual;
-        dialog.Left=-20000;
-        dialog.Top=-20000;
-        dialog.ContentRendered+=(s,e)=>buttons.Last().RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        if(dialog.ShowDialog()!=true)throw new InvalidOperationException("下一步按钮没有完成扩展弹窗。");
+        if(buttons.Last().IsEnabled||!buttons.Single(b=>Equals(b.Content,"关闭")).IsEnabled)
+            throw new InvalidOperationException("未验证的 Edge 应允许关闭，但不能点击下一步。");
+        InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)dialog.Content).Single().Password="PLAYWRIGHT_MCP_EXTENSION_TOKEN=preview-token";
+        buttons.Single(b=>Equals(b.Content,"验证连接")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        if(PressPlaywrightDialogButton(dialog,buttons.Last())!=true)throw new InvalidOperationException("下一步按钮没有完成扩展弹窗。");
         var reopened=CreatePlaywrightExtensionDialog(false);
         var saved=InitializationFlowTests.Descendants<RadioButton>((DependencyObject)reopened.Content).Single(browser=>browser.IsChecked==true);
         if(System.Windows.Automation.AutomationProperties.GetName(saved)!="Edge")throw new InvalidOperationException("重新打开设置后未保留首选浏览器。");
