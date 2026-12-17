@@ -19,7 +19,9 @@ using CodexKit.Native;
 namespace CodexKit {
 internal static class NativePackageHealth {
     internal const string UpgradeTitle="Codex 正在升级";
-    internal const string UpgradeInstructions="请查看 Codex 客户端左下角的升级提示。如果重启后仍反复出现下载按钮，可选择「"+OfficialDesktopInstaller.UpdateAction+"」，再在安装器里点「更新」。升级完成后，再使用 Init Kit 初始化。";
+    internal const string UnavailableTitle="桌面组件暂不可用";
+    internal const string UpdateHint="请先查看 Codex 客户端左下角。若有下载箭头，请保存工作，点击箭头并按提示关闭或重启客户端。更新完成后，回到初始化结果页重试。";
+    internal const string UpgradeInstructions=UpdateHint+"\n\n如果重启后仍反复出现下载箭头，可选择「"+OfficialDesktopInstaller.UpdateAction+"」，再在安装器里点「更新」。";
     static object ReadStatus(OfficialDesktop app){
         var managerType=Type.GetType("Windows.Management.Deployment.PackageManager, Windows.Management.Deployment, ContentType=WindowsRuntime",true);
         var manager=Activator.CreateInstance(managerType);

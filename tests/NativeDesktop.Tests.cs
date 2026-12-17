@@ -466,6 +466,18 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         });
         Check("普通更新失败不暂停依赖功能",()=>{var f=new Fixture();f.Fail="desktop";Assert(f.Run(Settings(),true)==2&&f.Trace.Contains("browser")&&f.Trace.Any(x=>x.StartsWith("select:")),"safe desktop failure continued");});
         Check("等待重启暂停依赖但保留配置",()=>{var f=new Fixture();f.Fail="desktop";f.Safe=false;Assert(f.Run(Settings(),true)==2&&File.Exists(f.P.Config)&&!f.Trace.Contains("guard")&&!f.Trace.Contains("browser")&&!f.Trace.Contains("websocket"),"unsafe dependency gating");});
+        Check("桌面包暂不可用且升级标记已消失时保留更新指引",()=>{
+            var f=new Fixture();f.Safe=false;
+            var settings=Settings();settings["cuaRepair"]=true;
+            var workflow=new NativeDesktopWorkflow(f.P,f.Services,settings,f,f.Log.Add,app=>false);
+            Assert(workflow.Run(NativeDesktopWorkflow.Options(settings,10808),true)==2,"Expected a partial run");
+            var report=f.Result();
+            Assert(!(bool)report["desktopUpdatePending"]&&Core.Value(report,"desktopComponentsDeferred","")=="True"
+                &&Core.Value(report,"summary","").Contains("左下角")&&File.Exists(f.P.Config),"Missing guidance for unavailable desktop components");
+            settings["retryStages"]="browser";
+            var failed=new Fixture();failed.Fail="browser";
+            Assert(failed.Run(settings,false)==2&&!Core.Value(failed.Result(),"summary","").Contains("左下角"),"Unrelated browser error triggered update guidance");
+        });
         Check("手动选择优先自动检测",()=>{var f=new Fixture();var s=Settings();s["cliMode"]="desktop-native";Assert(f.Run(s,false)==0&&!f.Trace.Contains("detect")&&!f.Trace.Contains("official-missing")&&f.Trace.Contains("select:desktop-native"),"manual selection");});
         Check("未知CLI在备份重建前停止",()=>{var f=new Fixture();f.Mode="unknown";Assert(f.Run(Settings(),false)==1&&!Directory.Exists(f.P.BackupRoot)&&NativeData.Read(f.P.Config)=="# old-config\n","unknown CLI mutation");});
         Check("完整初始化未授权关闭时不修改配置",()=>{var f=new Fixture();f.AddDesktop(42,500);var s=Settings();s["cuaRepair"]=false;var before=NativeData.Read(f.P.Config);Assert(f.Run(s,false)==1&&NativeData.Read(f.P.Config)==before&&!Directory.Exists(f.P.BackupRoot)&&f.Process.Requested==0,"unapproved close or write");});

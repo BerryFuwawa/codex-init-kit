@@ -1,8 +1,8 @@
 {
     "schema_version":  1,
     "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.9",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.9/CodexInitKit.exe",
-    "sha256":  "5a11ab7e5ed3417f89d9a852a8ad1dafce229aad82adea9bbf91090f8b664e3f",
-    "notes":  "首次设置 Playwright 时可取消本次安装。修复 ChatGPT 退出时偶发的初始化中断和桌面版更新成功后日志误报失败的问题。"
+    "version":  "2.4.10",
+    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.10/CodexInitKit.exe",
+    "sha256":  "ae2eae43dc54c592078fed308fc6d0bd0335f549e3799d936df7b8a028a7421d",
+    "notes":  "修复桌面组件暂不可用时偶尔漏掉更新提示的问题。弹窗、初始化结果页和日志会提醒你查看 Codex 左下角的下载箭头，完成更新后再重试。"
 }

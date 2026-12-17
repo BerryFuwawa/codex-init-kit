@@ -69,6 +69,15 @@ internal sealed class NativeDesktopWorkflow {
             OfficialDesktop app=null;try{app=services.Desktop.Discover();}catch(FileNotFoundException){}
             desktopUpdatePending=app!=null&&NeedsDesktop(retry)&&updatePending(app);
             bool deferDesktop=desktopUpdatePending||settings.ContainsKey("deferDesktopComponents");
+            bool desktopComponentsDeferred=deferDesktop;
+            Func<bool> desktopReady=()=>{
+                if(!desktopComponentsDeferred&&components.DesktopSafe)return true;
+                desktopComponentsDeferred=true;
+                return false;
+            };
+            Action requireDesktop=()=>{
+                if(!desktopReady())throw new InvalidOperationException("桌面组件暂不可用，相关检查与修复已暂停。");
+            };
             if(deferDesktop)emit("本次继续保存独立配置，桌面组件可在更新后重试。");
             else{
                 if(options.AllowClose)NativeProcessWorkflow.EnsureStopped(paths,app,services.Processes,true,options.ApprovedProcesses,emit);
@@ -85,7 +94,7 @@ internal sealed class NativeDesktopWorkflow {
                         if(deferDesktop)throw new IOException("桌面更新检查暂缓，可在结果页重试。");
                         var desktop=services.Desktop.Discover();
                         if(updatePending(desktop)){desktopUpdatePending=true;throw new IOException("Windows 正在处理桌面版更新，完成后可重试。");}
-                        RequireSafe();
+                        requireDesktop();
                         if(components.DesktopInstallerUpdateAvailable(desktop)){
                             desktopInstallerVersion=desktop.Version;
                             stage.state="incomplete";
@@ -94,14 +103,15 @@ internal sealed class NativeDesktopWorkflow {
                         break;
                     case "base":
                         var requestedCua=options.Cua;options.AllowClose=false;options.ApprovedProcesses=null;
-                        if(options.Cua&&(deferDesktop||!components.DesktopSafe)){options.Cua=false;emit("已暂缓电脑操作修复；基础配置照常保存。");}
+                        if(options.Cua&&!desktopReady()){options.Cua=false;emit("已暂缓电脑操作修复，基础配置照常保存。");}
                         var reconcile=new NativeDesktopReconcile(paths,services,options);NativeResult result;try{result=reconcile.Run(false);}finally{changes.AddRange(reconcile.Changes);}session=result.session;
                         verifiedCua=reconcile.CuaCheck;
                         foreach(var item in result.steps)emit(item.name+"："+item.message);
                         if(result.state!="complete"&&result.state!="partial"||result.steps.Any(x=>x.name=="配置与代理"&&x.state=="failed"))throw new IOException("基础初始化未完成；"+String.Join("；",result.steps.Where(x=>x.state=="failed").Select(x=>x.message)));
                         basePassed=true;
                         if(proxySaved!=null && !stages.Any(x=>x.stageId=="relay"))proxySaved();
-                        if(result.state=="partial"||requestedCua&&!options.Cua)throw new IOException("基础配置已保存，但部分检查或 电脑操作修复未完成，请查看日志。");
+                        if(requestedCua&&!options.Cua)throw new IOException("基础配置已保存。桌面组件暂不可用，电脑操作修复已暂停。");
+                        if(result.state=="partial")throw new IOException("基础配置已保存，部分检查未完成，请查看日志。");
                         break;
                     case "relay":
                         if(!basePassed)throw new InvalidOperationException("代理配置未保存，请先完成基础配置。");
@@ -112,15 +122,15 @@ internal sealed class NativeDesktopWorkflow {
                     case "official":
                         if(deferDesktop&&services.Processes.List(paths,app).Count>0)throw new IOException("Codex 仍在运行，可稍后重试更新独立 CLI。");
                         components.OfficialCli(false);break;
-                    case "guard":RequireSafe(deferDesktop);components.Protection();break;
+                    case "guard":requireDesktop();components.Protection();break;
                     case OfficialCliAutoUpdate.Operation:
                         var enabled=(bool)settings[OfficialCliAutoUpdate.Option];
                         components.SetOfficialCliAutoUpdate(enabled);
                         stage.message=enabled?"已启用 · 登录 Windows 后在后台检查更新":"已停用";
                         break;
                     case "cli":
-                        if(!basePassed)throw new InvalidOperationException("基础初始化未完成，未切换 CLI。");RequireSafe(deferDesktop);if(mode=="official-standalone")components.OfficialCli(true);selectionAttempted=true;components.SelectCli(mode);components.VerifyCli(mode);applied=true;break;
-                    case "browser":RequireSafe(deferDesktop);components.Browser(verifiedCua);break;
+                        if(!basePassed)throw new InvalidOperationException("基础初始化未完成，未切换 CLI。");requireDesktop();if(mode=="official-standalone")components.OfficialCli(true);selectionAttempted=true;components.SelectCli(mode);components.VerifyCli(mode);applied=true;break;
+                    case "browser":requireDesktop();components.Browser(verifiedCua);break;
                     case NativeBrowserTools.PlaywrightStage:
                         stage.message=components.Playwright(()=>browserToolsBackup().Include(paths.PlaywrightSkill,"playwright-skill.md"));
                         break;
@@ -130,17 +140,18 @@ internal sealed class NativeDesktopWorkflow {
                         break;
                     }
                     if(stage.state==null){stage.state="complete";if(stage.message==null)stage.message=stage.stageId=="cli"?"已核对保存的 CLI 选择："+Label(mode)+"；重新打开 Codex 后使用":stage.stageId=="browser"?"浏览器组件已检查；可在对话里测试连接":stage.stageId=="base"?"所选配置与组件检查完成；真实环境运行状态待验收":"完成";}
-                }catch(Exception ex){stage.state="incomplete";stage.message=ex.Message;if(stage.stageId=="cli")stage.message+=selectionAttempted?Restore(before):"；现有 CLI 设置保留。";emit("【未完成】"+stage.name+"："+stage.message);}
+                }catch(Exception ex){stage.state="incomplete";stage.message=ex.Message;if(stage.stageId=="cli")stage.message=stage.message.TrimEnd('。')+(selectionAttempted?Restore(before):"。现有 CLI 设置保留。");emit("【未完成】"+stage.name+"："+stage.message);}
                 Progress(stage.stageId,stage.name,stage.state,stage.message,i+2,total);
             }
             if(applied)try{components.VerifyCli(mode);emit("保存的 CLI 选择："+Label(mode)+"；已核对保存的位置，重新打开 Codex 后使用");}catch(Exception ex){var stage=stages.First(x=>x.stageId=="cli");stage.state="incomplete";stage.message="保存的 CLI 路径核验失败："+ex.Message+Restore(before);Progress(stage.stageId,stage.name,stage.state,stage.message,stages.IndexOf(stage)+2,total);}
-            return Finish(stages,basePassed,session,desktopUpdatePending,desktopInstallerVersion);
+            return Finish(stages,basePassed,session,desktopUpdatePending,desktopInstallerVersion,desktopComponentsDeferred);
         }catch(Exception ex){Progress("preflight","前置检查","incomplete",ex.Message,1,total);stages.Insert(0,new DesktopStageResult{stageId="preflight",name="前置检查",state="incomplete",message=ex.Message});foreach(var stage in stages.Where(x=>x.state==null)){stage.state="skipped";stage.message="前置检查未通过，未执行。";}return Finish(stages,false,session,desktopUpdatePending);}
     }
     string Restore(Dictionary<string,RegistryValueState> before){try{foreach(var pair in before)services.Registry.Set(pair.Key,pair.Value);components.RestoreSelection();return "；已恢复初始化前的用户 CLI 路径设置。";}catch(Exception ex){return "；原 CLI 路径恢复未完成："+ex.Message;}}
-    void RequireSafe(bool updatePending=false){if(updatePending||!components.DesktopSafe)throw new InvalidOperationException("桌面组件暂不可用，相关检查与修复已暂停。");}
-    int Finish(List<DesktopStageResult> stages,bool basePassed,string session,bool desktopUpdatePending=false,string desktopInstallerVersion=""){var state=!basePassed?"failed":stages.Any(x=>x.state!="complete"&&x.state!="skipped")?"partial":"complete";var summary=String.Join("\n",stages.Select(x=>x.name+"："+x.message));var effects=changes.Concat(components.Changes).ToArray();foreach(var effect in effects)emit("【配置生效】"+effect.name+"\n"+effect.Detail);var result=new{state=state,summary=summary,steps=stages,session=session,effects=effects,desktopUpdatePending=desktopUpdatePending,desktopInstallerVersion=desktopInstallerVersion};if(session!=null)try{NativeData.Write(Path.Combine(session,"Desktop_Result.json"),NativeData.Json.Serialize(result));}catch(Exception ex){emit("初始化结果报告未能保存："+ex.Message);state=basePassed?"partial":"failed";summary+="\n结果报告："+ex.Message;}
-        emit("@@INIT_RESULT@@"+Core.Json.Serialize(new{state=state,summary=summary,steps=stages,session=session,effects=effects,desktopUpdatePending=desktopUpdatePending,desktopInstallerVersion=desktopInstallerVersion}));return state=="complete"?0:state=="partial"?2:1;}
+    int Finish(List<DesktopStageResult> stages,bool basePassed,string session,bool desktopUpdatePending=false,string desktopInstallerVersion="",bool desktopComponentsDeferred=false){var state=!basePassed?"failed":stages.Any(x=>x.state!="complete"&&x.state!="skipped")?"partial":"complete";var summary=String.Join("\n",stages.Select(x=>x.name+"："+x.message));
+        if(desktopUpdatePending||desktopComponentsDeferred)summary+="\n"+NativePackageHealth.UpdateHint;
+        var effects=changes.Concat(components.Changes).ToArray();foreach(var effect in effects)emit("【配置生效】"+effect.name+"\n"+effect.Detail);var result=new{state=state,summary=summary,steps=stages,session=session,effects=effects,desktopUpdatePending,desktopComponentsDeferred,desktopInstallerVersion};if(session!=null)try{NativeData.Write(Path.Combine(session,"Desktop_Result.json"),NativeData.Json.Serialize(result));}catch(Exception ex){emit("初始化结果报告未能保存："+ex.Message);state=basePassed?"partial":"failed";summary+="\n结果报告："+ex.Message;}
+        emit("@@INIT_RESULT@@"+Core.Json.Serialize(new{state=state,summary=summary,steps=stages,session=session,effects=effects,desktopUpdatePending,desktopComponentsDeferred,desktopInstallerVersion}));return state=="complete"?0:state=="partial"?2:1;}
     void Progress(string id,string title,string state,string detail,int step,int total){emit("@@PROGRESS@@"+Core.Json.Serialize(new{stageId=id,title=title,state=state,detail=detail,step=step,total=total}));}
     static DesktopStageResult Stage(string id,string name){return new DesktopStageResult{stageId=id,name=name};}
     static string Label(string mode){return mode=="official-standalone"?"官方独立 CLI":"桌面版原生 CLI";}

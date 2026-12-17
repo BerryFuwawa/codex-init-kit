@@ -332,6 +332,21 @@ public static class InitializationFlowTests {
             Click(installer);
         } finally {window.Close();SynchronizationContext.SetSynchronizationContext(previous);File.Delete(log);}
     }
+    static void VerifyUnavailableDesktopNotice(){
+        using(var s=new Scenario(2)){
+            int notices=0;
+            s.Window.PresentInitializationDialog=dialog=>{
+                notices++;
+                var panel=(DependencyObject)dialog.Content;
+                Assert(dialog.Title=="桌面组件暂不可用"&&Descendants<TextBlock>(panel).Any(t=>t.Text.Contains("左下角")&&t.Text.Contains("下载箭头")&&t.Text.Contains("重试")),"Missing desktop update guidance without an active update");
+                Assert(!Descendants<Button>(panel).Any(b=>Equals(b.Content,"启动 Codex")),"Unavailable desktop offered a launch");
+                dialog.Close();
+            };
+            var result=new{state="partial",summary="桌面组件暂不可用",desktopUpdatePending=false,desktopComponentsDeferred=true,steps=new[]{new{stageId="cli",state="incomplete",message="已保留现有设置"}}};
+            s.Complete("@@INIT_RESULT@@"+Core.Json.Serialize(result)+"\r\n");
+            Assert(notices==1&&Descendants<TextBlock>(s.Window).Any(t=>t.Text.Contains("左下角")),"Missing persistent result-page guidance");
+        }
+    }
     static void VerifyLastDesktopUpdateReplacesLaunch(){
         using(var s=new Scenario(2)){
             int dialogs=0,launches=0;
@@ -520,7 +535,7 @@ public static class InitializationFlowTests {
         VerifyOutcome(1,"CLI 管理",Fixture("failed","重建配置：未完成"),"初始化未完成","重建配置：未完成");
         VerifyOutcome(1,"日志","模拟运行日志\r\n","初始化未完成","请查看下方日志");
         VerifyReadingPosition();VerifyAuthorizationCancellation();VerifyCliDetectionFromStatus();
-        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);VerifyDesktopUpdateDefersInitialization();VerifyLastDesktopUpdateReplacesLaunch();
+        VerifyPreflight(false,false,false);VerifyPreflight(true,false,false);VerifyPreflight(true,true,false);VerifyPreflight(true,false,true);VerifyDesktopUpdateDefersInitialization();VerifyUnavailableDesktopNotice();VerifyLastDesktopUpdateReplacesLaunch();
         VerifyInitializationGroups();VerifyWorkRulePreferences();VerifyCliSelectionIsInitializationOnly();VerifyInitializationDesignPreview();VerifyButtonShadows();
     }
 }

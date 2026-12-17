@@ -253,7 +253,9 @@ public partial class MainWindow : Window {
             if(preview)return;
             var updateCheck=CheckUpdates(true);
             await RunOperation("status","读取当前状态",false,null,null,true);
-            if(receivedStatus&&IsDesktopUpdatePending(status))banner.Text="Windows 正在更新 ChatGPT · 桌面组件暂不可用";
+            if(receivedStatus&&IsDesktopUpdatePending(status))banner.Text="Codex 正在升级 · 请查看客户端左下角的更新提示";
+            else if(receivedStatus&&Core.Value(status,"desktopFound","")=="True"&&Core.Value(status,"desktopHealthy","")=="False")
+                banner.Text="桌面组件暂不可用 · 请查看 Codex 客户端左下角是否有下载箭头";
             await updateCheck;
         };
     }
@@ -555,11 +557,18 @@ public partial class MainWindow : Window {
         object value;
         return report!=null&&report.TryGetValue("desktopUpdatePending",out value)&&value is bool&&(bool)value;
     }
+    bool NeedsDesktopUpdateNotice(){
+        return initializationDesktopUpdatePending||
+            (initializationDesktopReport!=null&&Core.Value(initializationDesktopReport,"desktopComponentsDeferred","")=="True");
+    }
     void ShowDesktopUpdateNotice(){
-        banner.Text=NativePackageHealth.UpgradeTitle;
+        var title=initializationDesktopUpdatePending?NativePackageHealth.UpgradeTitle:NativePackageHealth.UnavailableTitle;
+        banner.Text=title+" · 请查看 Codex 客户端左下角";
         TextBlock message;
         WrapPanel actions;
-        var dialog=CreateMessageDialog(NativePackageHealth.UpgradeTitle,NativePackageHealth.UpgradeInstructions,out message,out actions);
+        var instructions=NativePackageHealth.UpgradeInstructions;
+        if(!initializationDesktopUpdatePending)instructions+="\n\n若没有下载箭头，请检查 Microsoft Store 中的更新或重启提示。";
+        var dialog=CreateMessageDialog(title,instructions,out message,out actions);
         actions.Children.Add(OfficialDesktopInstallerButton(true,dialog));
         var dismiss=Button("知道了",()=>Motion.Close(dialog,true,preview),false);
         dismiss.IsDefault=true;
@@ -1067,7 +1076,7 @@ public partial class MainWindow : Window {
     }
     bool ShowInitializationResult(int exitCode,string error,bool cancelled,bool browserSelected) {
         if(preview&&!browserToolsPreview&&PresentInitializationDialog==null)return false;
-        if(initializationDesktopUpdatePending){ShowDesktopUpdateNotice();return false;}
+        if(NeedsDesktopUpdateNotice()){ShowDesktopUpdateNotice();return false;}
         Version installerBaseline;
         var installerVersion=initializationDesktopReport==null?"":Core.Value(initializationDesktopReport,"desktopInstallerVersion","");
         bool updateAtEnd=Version.TryParse(installerVersion,out installerBaseline)&&!cancelled&&exitCode==2;
