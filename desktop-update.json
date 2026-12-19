@@ -1,8 +1,8 @@
 {
-    "schema_version":  1,
-    "repository":  "BerryFuwawa/codex-init-kit",
-    "version":  "2.4.10",
-    "url":  "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.4.10/CodexInitKit.exe",
-    "sha256":  "ae2eae43dc54c592078fed308fc6d0bd0335f549e3799d936df7b8a028a7421d",
-    "notes":  "修复桌面组件暂不可用时偶尔漏掉更新提示的问题。弹窗、初始化结果页和日志会提醒你查看 Codex 左下角的下载箭头，完成更新后再重试。"
+  "schema_version": 1,
+  "repository": "BerryFuwawa/codex-init-kit",
+  "version": "2.5.0",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.0/CodexInitKit.exe",
+  "sha256": "0ceaeeb4534c41fe2199a670564cd27c7b7831a8898a92f5d29783f81ec19ce0",
+  "notes": "界面焕新，初始化设置变化和未完成原因更清晰。加快备份列表和日志加载，改善滚动体验和小窗口显示。"
 }

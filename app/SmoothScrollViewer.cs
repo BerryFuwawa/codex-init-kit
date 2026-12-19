@@ -16,6 +16,7 @@ public sealed class SmoothScrollViewer : ScrollViewer {
     protected override void OnPreviewMouseWheel(MouseWheelEventArgs e){
         if(SystemParameters.WheelScrollLines==0){base.OnPreviewMouseWheel(e);return;}
         ScrollViewer target=this;var source=e.OriginalSource as DependencyObject;
+        if(animating&&Math.Sign(targetOffset-position)==Math.Sign(e.Delta))StopAnimation();
         while(source!=null&&source!=this){
             var nested=source as ScrollViewer;
             if(nested!=null&&CanMove(nested,e.Delta)){
@@ -28,9 +29,7 @@ public sealed class SmoothScrollViewer : ScrollViewer {
         var distance=SystemParameters.WheelScrollLines<0?target.ViewportHeight:SystemParameters.WheelScrollLines*18.0;
         var delta=-e.Delta/120.0*distance;
         var same=animating&&scrollTarget==target;
-        var reverse=same&&(targetOffset-position)*delta<0;
-        if(reverse)StopAnimation();
-        MoveTo(target,(same&&!reverse?targetOffset:target.VerticalOffset)+delta);
+        MoveTo(target,(same?targetOffset:target.VerticalOffset)+delta);
         e.Handled=true;
     }
     static bool CanMove(ScrollViewer view,int delta){return view.ScrollableHeight>0&&(delta<0?view.VerticalOffset<view.ScrollableHeight-.1:view.VerticalOffset>.1);}

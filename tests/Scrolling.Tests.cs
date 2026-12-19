@@ -17,7 +17,7 @@ public static class ScrollingTests {
     }
 
     static void VerifyRollbackList(MainWindow window,SmoothScrollViewer page){
-        var entries=Enumerable.Range(0,24).Select(i=>(object)new Dictionary<string,object>{
+        var entries=Enumerable.Range(0,1000).Select(i=>(object)new Dictionary<string,object>{
             {"id",i.ToString()},{"kind","init"},{"version","滚动测试 "+i},{"available",true},
             {"time","2026-12-10"},{"detail","配置、代理和全局规则备份。"}
         }).ToArray();
@@ -37,6 +37,9 @@ public static class ScrollingTests {
         if(lines>0){
             const int smallWheelDelta=12;
             var expected=lines*18.0*smallWheelDelta/120.0;
+            Wheel(inner,-120);Wheel(inner,120);
+            Pump(80);
+            Require(inner.VerticalOffset<.75&&!page.IsMoving,"Immediate wheel reversal kept the old motion");
             Wheel(inner,-smallWheelDelta);
             Pump(550);
             Require(Math.Abs(inner.VerticalOffset-expected)<.75&&inner.ExtentHeight>entries.Length*20,
@@ -46,6 +49,13 @@ public static class ScrollingTests {
             Pump(550);
             Require(inner.VerticalOffset<.75,"Reversing a small wheel step did not return to the top");
         }
+        Require(list.ItemContainerGenerator.ContainerFromIndex(500)==null,"Offscreen backups were eagerly realized");
+        inner.ScrollToVerticalOffset(1500);Pump(120);
+        var offset=inner.VerticalOffset;
+        Call(window,"Navigate","备份与回滚");window.UpdateLayout();Pump(140);
+        list=(ListBox)Field(window,"rollbackList");
+        inner=VisualChild<ScrollViewer>(list);
+        Require(offset>1000&&Math.Abs(inner.VerticalOffset-offset)<2&&list.SelectedIndex==0,"Refreshing backups lost position or selection");
         inner.ScrollToBottom();
         Pump(60);
         page.ScrollToTop();

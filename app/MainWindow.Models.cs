@@ -27,17 +27,17 @@ public partial class MainWindow {
             var next=await Task.Run(()=>ModelListClient.Load(current,standalone,request.Token));
             if(modelRefresh!=request)return;
             modelRefresh=null;
-            if(busy||wizard!=0||!IsLoaded)return;
+            if(wizard!=0||!IsLoaded)return;
             pendingModels=next;
             ApplyPendingModels();
         }
     }
 
     void ApplyPendingModels(){
-        if(pendingModels==null||parentModel.IsDropDownOpen||childModel.IsDropDownOpen||parentEffort.IsDropDownOpen||childEffort.IsDropDownOpen)return;
+        if(busy||pendingModels==null||parentModel.IsDropDownOpen||childModel.IsDropDownOpen||parentEffort.IsDropDownOpen||childEffort.IsDropDownOpen)return;
         var next=pendingModels;
         pendingModels=null;
-        if(!busy&&wizard==0)ApplyModelCatalog(next);
+        if(wizard==0)ApplyModelCatalog(next);
     }
 
     internal void ApplyModelCatalog(ModelCatalog next){

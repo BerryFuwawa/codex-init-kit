@@ -12,10 +12,11 @@ using System.Windows.Media.Effects;
 
 namespace CodexKit {
 internal static class MorandiTheme {
-    internal static readonly Brush Canvas=Solid("#192738"),Text=Solid("#EAEFF2"),Muted=Solid("#B4C1CD"),Accent=Solid("#B6C9D9"),Dark=Text,OnPrimary=Solid("#1D3042");
-    internal static readonly Brush Panel=Solid("#26384B"),Primary=Solid("#ADC3D6"),Rail=Solid("#203044"),Border=Solid("#43576A"),Input=Solid("#1F2F40"),Locked=Solid("#344759"),Selection=Solid("#3D546A"),Disabled=Solid("#374453"),Danger=Solid("#8D625F"),Warning=Solid("#D7BFA1");
-    internal static readonly Brush Group=Solid("#2E4154"),Success=Solid("#AAC3B3");
-    internal static readonly Brush SuccessAction=Solid("#3F6655");
+    internal static readonly Brush Canvas=Solid("#101722"),Text=Solid("#EFF5FC"),Muted=Solid("#ABBBCE"),Accent=Solid("#8FE4D4"),Dark=Text,OnPrimary=Solid("#092B30");
+    internal static readonly Brush Panel=Solid("#192432"),Primary=Solid("#8DE5D2"),Rail=Solid("#141E2B"),Border=Solid("#304154"),Input=Solid("#101B29"),Locked=Solid("#283A4D"),Selection=Solid("#203E44"),Disabled=Solid("#334253"),Danger=Solid("#A34C55"),Warning=Solid("#F1C48A");
+    internal static readonly Brush Group=Solid("#1D2C3D"),Success=Solid("#80DDB5");
+    internal static readonly Brush SuccessAction=Solid("#236950");
+    internal static readonly Brush Sky=Solid("#A1C4FF"),SkySurface=Solid("#263E5A"),SelectedBorder=Solid("#48877F");
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
     internal static void StyleWindow(Window window){
         window.UseLayoutRounding=true;window.SnapsToDevicePixels=true;window.FontFamily=new FontFamily("Microsoft YaHei UI");System.Windows.Media.TextOptions.SetTextFormattingMode(window,TextFormattingMode.Display);
@@ -60,12 +61,20 @@ public static class Motion {
         animation.KeyFrames.Add(new SplineDoubleKeyFrame(to,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(duration)),new KeySpline(.22,1,.36,1)));
         return animation;
     }
-    internal static void Value(DependencyObject target,DependencyProperty property,double value,int duration,bool enabled){
-        var element=target as UIElement;var animatable=target as Animatable;
-        if(!enabled){if(element!=null)element.BeginAnimation(property,null);else if(animatable!=null)animatable.BeginAnimation(property,null);target.SetValue(property,value);return;}
-        var from=(double)target.GetValue(property);var animation=Curve(from,value,duration);
-        if(element!=null)element.BeginAnimation(property,animation,HandoffBehavior.SnapshotAndReplace);
-        else if(animatable!=null)animatable.BeginAnimation(property,animation,HandoffBehavior.SnapshotAndReplace);
+    internal static AnimationClock Value(DependencyObject target,DependencyProperty property,double value,int duration,bool enabled){
+        var element=target as UIElement;
+        var animatable=target as Animatable;
+        var from=(double)target.GetValue(property);
+        AnimationClock clock=null;
+        if(enabled&&from!=value){
+            var animation=Curve(from,value,duration);
+            animation.FillBehavior=FillBehavior.Stop;
+            clock=animation.CreateClock();
+        }
+        if(element!=null)element.ApplyAnimationClock(property,clock);
+        else if(animatable!=null)animatable.ApplyAnimationClock(property,clock);
+        target.SetValue(property,value);
+        return clock;
     }
     internal static void Progress(ProgressBar bar,double target,bool preview){
         if((double)bar.GetAnimationBaseValue(RangeBase.ValueProperty)==target)return;
@@ -77,40 +86,37 @@ public static class Motion {
         change.FillBehavior=FillBehavior.Stop;
         bar.BeginAnimation(RangeBase.ValueProperty,change);
     }
-    internal static void Enter(FrameworkElement element,bool preview,int duration){
+    internal static void Enter(FrameworkElement element,bool preview,int duration,int direction=0){
         if(!Enabled(preview))return;
         var translate=element.RenderTransform as TranslateTransform;
         if(translate==null){translate=new TranslateTransform();element.RenderTransform=translate;}
-        translate.BeginAnimation(TranslateTransform.YProperty,Curve(5,0,duration),HandoffBehavior.SnapshotAndReplace);
-        element.BeginAnimation(UIElement.OpacityProperty,Curve(.78,1,duration),HandoffBehavior.SnapshotAndReplace);
-    }
-    internal static void Travel(FrameworkElement element,int direction,bool preview){
-        if(!Enabled(preview))return;
-        var translate=element.RenderTransform as TranslateTransform;
-        if(translate==null)return;
-        translate.BeginAnimation(TranslateTransform.YProperty,null);
-        translate.BeginAnimation(TranslateTransform.XProperty,Curve(direction*14,0,185),HandoffBehavior.SnapshotAndReplace);
+        translate.BeginAnimation(direction==0?TranslateTransform.XProperty:TranslateTransform.YProperty,null);
+        var slide=Curve(direction==0?5:direction*14,0,direction==0?duration:185);
+        slide.FillBehavior=FillBehavior.Stop;
+        translate.BeginAnimation(direction==0?TranslateTransform.YProperty:TranslateTransform.XProperty,slide);
+        var fade=Curve(.78,1,duration);fade.FillBehavior=FillBehavior.Stop;
+        element.BeginAnimation(UIElement.OpacityProperty,fade);
     }
     static readonly DependencyPropertyDescriptor PressedProperty=DependencyPropertyDescriptor.FromProperty(ButtonBase.IsPressedProperty,typeof(ButtonBase));
     internal static void Button(ButtonBase button,bool preview){
         var scale=new ScaleTransform();var offset=new TranslateTransform();var transform=new TransformGroup();
         transform.Children.Add(scale);transform.Children.Add(offset);
         button.RenderTransformOrigin=new Point(.5,.5);button.RenderTransform=transform;
-        var shadow=new DropShadowEffect{Color=Color.FromRgb(14,24,35),Direction=270,ShadowDepth=2,BlurRadius=7,Opacity=.20};
+        var shadow=new DropShadowEffect{Color=Color.FromRgb(3,10,20),Direction=270,ShadowDepth=2,BlurRadius=5,Opacity=.12};
         button.SetValue(ButtonShadowProperty,shadow);
         Action<bool> update=transition=>{
             bool pressed=button.IsEnabled&&button.IsPressed;
             bool raised=button.IsEnabled&&button.IsMouseOver;
             bool motion=Enabled(preview),animate=transition&&motion;
             int duration=pressed?80:150;
-            double depth=2,blur=7,opacity=.20,lift=0,size=1;
-            if(pressed){depth=1;blur=3;opacity=.12;lift=1;size=.985;}
-            else if(raised){depth=4;blur=10;opacity=.32;lift=-1;}
-            Value(scale,ScaleTransform.ScaleXProperty,motion?size:1,duration,animate);
-            Value(scale,ScaleTransform.ScaleYProperty,motion?size:1,duration,animate);
+            double depth=pressed?1:2,opacity=pressed?.08:raised?.26:.12;
+            double lift=pressed?1:raised?-1:0,size=pressed?.985:1;
+            if(!motion||(double)scale.GetAnimationBaseValue(ScaleTransform.ScaleXProperty)!=size){
+                Value(scale,ScaleTransform.ScaleXProperty,motion?size:1,duration,animate);
+                Value(scale,ScaleTransform.ScaleYProperty,motion?size:1,duration,animate);
+            }
             Value(offset,TranslateTransform.YProperty,motion?lift:0,duration,animate);
-            Value(shadow,DropShadowEffect.ShadowDepthProperty,depth,duration,animate);
-            Value(shadow,DropShadowEffect.BlurRadiusProperty,blur,duration,animate);
+            shadow.ShadowDepth=depth;
             Value(shadow,DropShadowEffect.OpacityProperty,button.IsEnabled?opacity:0,duration,animate);
         };
         EventHandler pressChanged=(s,e)=>update(true);

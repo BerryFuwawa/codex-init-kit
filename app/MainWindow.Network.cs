@@ -63,7 +63,7 @@ public partial class MainWindow {
         Pair(scope,"Work 本机连接","在 Work 的电脑列表中查看这台电脑是否在线。");
         Pair(scope,"桌面应用与浏览器","桌面应用和浏览器可以分别检查。要验证网页操作，请先检查浏览器组件，再在对话里打开网页。");
         Row(scope,Button("检查浏览器组件",()=>{repairTab=1;Navigate("连接与修复");},false));scope.Children.Add(T("电脑名称与允许控制在 Codex/Work 中直接设置。",12,MutedBrush));
-        var diagnostic=Card("诊断助手","CLI 或其他组件异常时，可进一步查看诊断建议。");diagnostic.Children.Add(T(diagnosticAdvice.Length>0?diagnosticAdvice:"诊断只读取状态，不自动执行修复。",12,MutedBrush));Row(diagnostic,Button("开始诊断",async()=>await Run("doctor","诊断助手",false),false));
+        var diagnostic=Card("诊断助手","CLI 或其他组件异常时，可进一步查看诊断建议。");diagnostic.Children.Add(T(diagnosticAdvice.Length>0?diagnosticAdvice:"诊断只读取状态，不自动执行修复。",12,MutedBrush));Row(diagnostic,Button("开始诊断",async()=>await Run("doctor","诊断助手",false),false),Button("查看详细日志",()=>Navigate("日志"),false));
     }
     async Task CheckModelNetwork(){var cli=Core.Value(status,"currentCliPath","");if(String.IsNullOrWhiteSpace(cli)){var install=Core.Value(status,"desktopInstallLocation","");if(install.Length>0)cli=Path.Combine(install,"app","resources","codex.exe");}await Run("model-network-check","检查已保存的模型线路",false,new Dictionary<string,object>{{"modelCliPath",cli}});}
 }

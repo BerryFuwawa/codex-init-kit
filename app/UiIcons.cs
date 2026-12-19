@@ -69,6 +69,10 @@ internal static class UiIcons {
             case "Windows 凭据备份":return CredentialBackup;
             case "还原 Windows 凭据备份":return CredentialRestore;
             case "更新与下载":return Download;
+            case "更新如何进行":return Hint;
+            case "Windows 凭据":case "启动保护":return Shield;
+            case "GitHub 下载加速":return Globe;
+            case "初始化已完成":return Check;
             case "日志":return Note;
             case "远控转发":case "开启远控转发":return Switch;
         }

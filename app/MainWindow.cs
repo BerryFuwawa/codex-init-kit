@@ -65,7 +65,9 @@ public partial class MainWindow : Window {
     string rawLogText="", rawDiagnosticText="", chineseLogText="";
     readonly Dictionary<string,string> localizedLines=new Dictionary<string,string>(StringComparer.Ordinal);
     bool showRawLog;
-    bool logInputComplete,renderedComplete;
+    bool logInputComplete;
+    int parsedLogLength,parsedLineCount;
+    long lastLogSize=-1;
     bool busy, preview, checkingUpdate, cliChoiceManual, applyingCliDetection, cliDetectionComplete;
     string detectedCliMode="";
     int wizard;
@@ -96,7 +98,7 @@ public partial class MainWindow : Window {
         var completionDialog=CreateInitializationCompletedDialog();var completionRoot=completionDialog.Content as Border;var completionPanel=completionRoot==null?null:completionRoot.Child as Grid;if((IsVisible&&completionDialog.Owner!=this)||completionDialog.Title!="已完成初始化"||completionPanel==null||!InitializationFlowTests.Descendants<Button>(completionPanel).Select(b=>Convert.ToString(b.Content)).SequenceEqual(new[]{"启动 Codex","关闭"})||!InitializationFlowTests.Descendants<TextBlock>(completionPanel).Any(x=>x.Text=="已完成初始化"))throw new InvalidOperationException("Initialization completion actions are missing");
         status=new Dictionary<string,object>{{"runtimeMode","DesktopNative"},{"runtimeModeDetail","桌面应用自带 CLI"},{"currentCliPath",""},{"protectionInstalled",false}};Navigate("概览");UpdateLayout();VerifyRuntimeDisplay("DesktopNative","由桌面应用自动选择");status["runtimeMode"]="OfficialStandalone";status["runtimeModeDetail"]="官方独立 CLI";status["currentCliPath"]="C:\\Users\\Test\\.codex\\bin\\codex.exe";Navigate("概览");UpdateLayout();VerifyRuntimeDisplay("OfficialStandalone","C:\\Users\\Test\\.codex\\bin\\codex.exe");status["runtimeMode"]="Unknown";Navigate("概览");UpdateLayout();VerifyRuntimeDisplay("Unknown","C:\\Users\\Test\\.codex\\bin\\codex.exe");status=null;
         var newDefaults=Options();foreach(var key in new[]{"browserRepair","officialCliUpdate","desktopUpdate","antiOverDefense","workJournal","commandLineFirst"})if(!(bool)newDefaults[key])throw new InvalidOperationException("New default disabled: "+key);
-        antiOverDefense.IsChecked=false;if((bool)Options()["antiOverDefense"]||!InitSummary().Contains("防止过度防御：跳过"))throw new InvalidOperationException("Anti-over-defense selection or confirmation was not preserved");antiOverDefense.IsChecked=true;if(!InitSummary().Contains("HERO 中文完整规则"))throw new InvalidOperationException("Anti-over-defense confirmation was missing");
+        antiOverDefense.IsChecked=false;if((bool)Options()["antiOverDefense"]||!InitSummary().Contains("防止过度防御：跳过"))throw new InvalidOperationException("Anti-over-defense selection or confirmation was not preserved");antiOverDefense.IsChecked=true;if(!InitSummary().Contains("防止过度防御：写入开发与交付规则"))throw new InvalidOperationException("Anti-over-defense confirmation was missing");
         workJournal.IsChecked=false;if((bool)Options()["workJournal"]||!InitSummary().Contains("按需笔记与文档管理：跳过"))throw new InvalidOperationException("Work journal selection or confirmation was not preserved");workJournal.IsChecked=true;
         commandLineFirst.IsChecked=false;
         if((bool)Options()["commandLineFirst"]||!(bool)Options()["workJournal"]||!InitSummary().Contains("优先使用命令行：跳过"))
@@ -127,7 +129,7 @@ public partial class MainWindow : Window {
         foreach(var name in new[]{"概览","初始化","连接与修复","CLI 管理","更新与下载","日志","初始化"}) { Navigate(name); Measure(new Size(1120,800)); Arrange(new Rect(0,0,1120,800)); UpdateLayout(); }
         wizard=1;Navigate("初始化");UpdateLayout(); wizard=2;Navigate("初始化");UpdateLayout();Navigate("日志");UpdateLayout();
         update=new Dictionary<string,object>{{"version",Core.Version}};ApplyUpdateState();if(updateNotice.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Update notice shown for current version");
-        var current=new Version(Core.Version);update["version"]=new Version(current.Major,current.Minor,current.Build+1).ToString();ApplyUpdateState();Navigate("概览");UpdateLayout();if(updateNotice.Visibility!=Visibility.Visible||!updateStatus.Text.StartsWith("检测到更新"))throw new InvalidOperationException("Update notice missing");update=null;ApplyUpdateState();
+        var current=new Version(Core.Version);update["version"]=new Version(current.Major,current.Minor,current.Build+1).ToString();ApplyUpdateState();Navigate("概览");UpdateLayout();if(updateNotice.Visibility!=Visibility.Visible||!Convert.ToString(updateNotice.Content).Contains(Convert.ToString(update["version"]))||updateStatus.Visibility!=Visibility.Collapsed)throw new InvalidOperationException("Update notice missing");update=null;ApplyUpdateState();
         ApplyCurrentModelSettings(new CurrentModelSettings{HasSavedParent=true,ParentModel="gpt-6-astra",ParentEffort="max",ChildModel="gpt-6-luna",ChildEffort="high"});settings=Options();
         if((bool)settings["subagents"]||Convert.ToString(settings["childModel"])!="gpt-6-luna"||Convert.ToString(settings["childEffort"])!="high"||!InitSummary().Contains("保留模型设置 GPT 6 Luna / 高（High）"))throw new InvalidDataException("Disabled subagents lost inherited model preferences");
         subagents.IsChecked=true;settings=Options();
@@ -140,7 +142,15 @@ public partial class MainWindow : Window {
     }
     public void RenderPages(string directory){
         Directory.CreateDirectory(directory);Width=1000;Height=740;
-        status=new Dictionary<string,object>{{"runtimeMode","DesktopNative"},{"desktopVersion","26.1103.7773.0"},{"protectionInstalled",true}};
+        status=new Dictionary<string,object>{{"runtimeMode","DesktopNative"},{"desktopVersion","26.1103.7773.0"},{"protectionInstalled",true},{"configModel","gpt-6.3-astra"},{"configEffort","high"},{"configWorkspace",@"D:\Codex\Conversations"},{"configProxy","http://127.0.0.1:3067"}};
+        Navigate("概览");RenderView(directory,"窄屏概览",800,540);
+        update=new Dictionary<string,object>{{"version","2.5.1"}};ApplyUpdateState();
+        operationActivity.Visibility=Visibility.Visible;operationActivity.State="running";
+        banner.Text="正在读取当前配置";statusPercent.Visibility=Visibility.Visible;progress.Value=60;
+        RenderView(directory,"窄屏更新提示",800,540);
+        operationActivity.State="pending";operationActivity.Visibility=Visibility.Collapsed;
+        banner.Text="准备就绪";progress.Value=0;statusPercent.Visibility=Visibility.Collapsed;
+        update=null;ApplyUpdateState();updateStatus.Text="自动检查更新";
         foreach(var name in new[]{"概览","连接与修复","CLI 管理","备份与回滚","更新与下载","日志"}){if(name=="备份与回滚"){status["rollbackEntries"]=new object[]{new Dictionary<string,object>{{"id","preview-config"},{"kind","init"},{"version","2.2.12"},{"time","2026-11-12 16:33"},{"detail","配置、代理与全局规则"},{"available",true},{"path",@"C:\Users\示例\Documents\Codex初始化备份"}},new Dictionary<string,object>{{"id","preview-cli"},{"kind","cli"},{"version","0.167.0"},{"time","2026-11-10 16:46"},{"detail","官方独立 CLI 缓存"},{"available",true},{"path",@"C:\Users\示例\.codex\packages\standalone"}}};selectedRollbackId="preview-config";status["rollbackDeleteId"]="preview-history";status["rollbackDeleteCount"]=2;}Navigate(name);RenderView(directory,name,1000,740);}
         SetOfficialCliAutoUpdateState(true);Navigate("CLI 管理");RenderView(directory,"CLI 管理-自动更新已启用",1000,740);
         SetOfficialCliAutoUpdateState(false);Navigate("CLI 管理");RenderView(directory,"CLI 管理-自动更新已停用",1000,740);
@@ -149,10 +159,11 @@ public partial class MainWindow : Window {
         wizard=0;foreach(var step in new[]{NetworkStep,FeaturesStep,WorkspaceStep,ModelsStep}){
             GoToConfigurationStep(step);
             RenderView(directory,"初始化-"+new[]{"网络与转发","功能选择","模型设置","工作区与目录"}[step],1000,740);
+            if(step==FeaturesStep)RenderView(directory,"窄屏功能选择",800,540);
         }
         wizard=1;Navigate("初始化");RenderView(directory,"初始化-确认",1000,740);
         initializationProgress.Reset(Options(),true);foreach(var stage in initializationProgress.Stages.Take(3))stage.State="complete";initializationProgress.Stages[3].State="running";initializationProgress.Stages[3].Detail=initializationProgress.Stages[3].Title;busy=true;activeOperation="initialize";wizard=2;Navigate("初始化");RenderView(directory,"初始化-执行",1000,740);
-        busy=false;activeOperation="";initializationState="partial";foreach(var stage in initializationProgress.Stages){stage.State="complete";}initializationProgress.Stages[1].State="incomplete";initializationSummary="桌面版更新未完成，可稍后在微软商店或 Codex 内手动更新。其余所选项目已完成。";Navigate("初始化");RenderView(directory,"初始化-结果",1000,740);
+        busy=false;activeOperation="";initializationState="partial";foreach(var stage in initializationProgress.Stages){stage.State="complete";}var issue=initializationProgress.Stages.Last();issue.State="incomplete";issue.Detail="桌面版更新未完成，请在微软商店或客户端中检查更新。";initializationSummary="桌面版更新未完成，可稍后在微软商店或 Codex 内手动更新。其余所选项目已完成。";Navigate("初始化");RenderView(directory,"初始化-结果",1000,740);
         wizard=0;configurationTab=0;Navigate("初始化");RenderView(directory,"最小窗口",800,540);RenderView(directory,"双倍缩放",1000,740,192);
         var modal=CreateActionDialog("确认修改", "工具将先备份当前配置，再执行本次选择的操作。对话与项目文件保留。请核对目标后继续。",true);var modalView=(FrameworkElement)modal.Content;modalView.Measure(new Size(520,Double.PositiveInfinity));modalView.Arrange(new Rect(new Point(),modalView.DesiredSize));modalView.UpdateLayout();var modalBitmap=new RenderTargetBitmap(520,(int)Math.Ceiling(modalView.ActualHeight),96,96,PixelFormats.Pbgra32);modalBitmap.Render(modalView);var modalEncoder=new PngBitmapEncoder();modalEncoder.Frames.Add(BitmapFrame.Create(modalBitmap));using(var file=File.Create(Path.Combine(directory,"操作确认弹窗.png")))modalEncoder.Save(file);
         repairTab=0;Navigate("连接与修复");foreach(var scale in new[]{100,125,150,175,200,250,300})RenderView(directory,"连接检查-"+scale+"%",1000,740,96.0*scale/100);
@@ -293,7 +304,7 @@ public partial class MainWindow : Window {
         link.Click+=(s,e)=>action();
         return link;
     }
-    StackPanel Card(string title,string description){var panel=new StackPanel{Margin=new Thickness(16,14,16,14)};panel.Children.Add(IconHeading(title,18,TextBrush,true));if(description.Length>0)panel.Children.Add(T(description,12,MutedBrush));var border=Surface(panel);border.Margin=new Thickness(0,0,0,12);content.Children.Add(border);return panel;}
+    StackPanel Card(string title,string description){var panel=new StackPanel{Margin=new Thickness(16,14,16,14)};panel.Children.Add(IconHeading(title,16,TextBrush,true));if(description.Length>0)panel.Children.Add(T(description,12,MutedBrush));var border=Surface(panel);border.Margin=new Thickness(0,0,0,12);content.Children.Add(border);return panel;}
     void BindWorkRulePreferences(string keyPath) {
         var choices=new Dictionary<string,CheckBox>{
             {"folderManagement",folderManagement},{"antiOverDefense",antiOverDefense},
@@ -345,10 +356,12 @@ public partial class MainWindow : Window {
         parent.Children.Add(new Border{Background=MorandiTheme.Group,BorderBrush=MorandiTheme.Border,BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(9),Padding=new Thickness(14,8,14,5),Margin=new Thickness(0,0,0,12),Child=optional});
     }
     void Row(StackPanel parent,params UIElement[] items) { var row=new WrapPanel(); foreach(var item in items)row.Children.Add(item); parent.Children.Add(row); }
-    void Navigate(string name) { RememberReading();pageScroll.StopAnimation();logViewport.Detach();if(githubViewport!=null)githubViewport.Detach();wizardActions.Children.Clear();wizardActions.Visibility=Visibility.Collapsed;workspaceTabSlot=null;featuresContinue=null;workspaceContinue=null;workspaceDrivePlaceholder=null;foreach(var control in new FrameworkElement[]{drive,workspaceDriveHint,port,proxyPortPreset,proxyPortNotice,proxyHost,guard,log,githubMirrors,githubCustomMirror,githubLogView,proxyEnabled,remoteRelay,folderManagement,credentialManagement,credentialManagementHint,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,cliNative,cliStandalone,cliDetectionHint,parentModel,childModel,parentEffort,childEffort,maxConcurrentSubagentsInput,maxConcurrentSubagentsError,modelCheck}) { var parent=control.Parent as Panel; if(parent!=null)parent.Children.Remove(control);else{var holder=control.Parent as ContentControl;if(holder!=null&&holder.Content==control)holder.Content=null;} } if(name=="初始化"&&page!=name&&wizard==0&&configurationTab!=NetworkStep)RefreshRelayChoice();page=name;content.Children.Clear();pageNavigation.Children.Clear();stageProgress=null;heading.Text=name;if(pageHeadingIcon!=null)pageHeadingIcon.Data=UiIcons.For(name,true);foreach(var b in navigation){var active=Convert.ToString(b.Content)==name;b.Background=active?MorandiTheme.Selection:Brushes.Transparent;b.Foreground=active?TextBrush:MutedBrush;b.BorderBrush=active?MorandiTheme.Accent:Brushes.Transparent;b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;}
+    void Navigate(string name){ShowPage(name,0);}
+    void ShowPage(string name,int direction){
+        RememberReading();pageScroll.StopAnimation();logViewport.Detach();if(githubViewport!=null)githubViewport.Detach();wizardActions.Children.Clear();wizardActions.Visibility=Visibility.Collapsed;workspaceTabSlot=null;featuresContinue=null;workspaceContinue=null;workspaceDrivePlaceholder=null;foreach(var control in new FrameworkElement[]{drive,workspaceDriveHint,port,proxyPortPreset,proxyPortNotice,proxyHost,guard,log,githubMirrors,githubCustomMirror,githubLogView,proxyEnabled,remoteRelay,folderManagement,credentialManagement,credentialManagementHint,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,cliNative,cliStandalone,cliDetectionHint,parentModel,childModel,parentEffort,childEffort,maxConcurrentSubagentsInput,maxConcurrentSubagentsError,modelCheck}) { var parent=control.Parent as Panel; if(parent!=null)parent.Children.Remove(control);else{var holder=control.Parent as ContentControl;if(holder!=null&&holder.Content==control)holder.Content=null;} } if(name=="初始化"&&page!=name&&wizard==0&&configurationTab!=NetworkStep)RefreshRelayChoice();page=name;content.Children.Clear();pageNavigation.Children.Clear();stageProgress=null;heading.Text=name;if(pageHeadingIcon!=null)pageHeadingIcon.Data=UiIcons.For(name,true);foreach(var b in navigation){var active=Convert.ToString(b.Content)==name;b.Background=active?MorandiTheme.Selection:Brushes.Transparent;b.Foreground=active?Accent:MutedBrush;b.BorderBrush=active?MorandiTheme.Accent:Brushes.Transparent;b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;}
         foreach(var section in navigationSections.Values.Distinct())section.Foreground=navigationSections.ContainsKey(name)&&navigationSections[name]==section?Accent:MutedBrush;
         if(name=="概览")Overview();else if(name=="初始化")Wizard();else if(name=="连接与修复")RepairPage();else if(name=="CLI 管理")CliPage();else if(name=="备份与回滚")BackupPage();else if(name=="更新与下载")Updates();else LogsPage();
-        if(log.Parent!=null){UpdateLogView();logViewport.Attach();}if(githubLogView.Parent!=null&&githubViewport!=null)githubViewport.Attach();UpdateBusyControls();ApplyCompactLayout();Motion.Enter(content,preview,220);
+        if(log.Parent!=null){UpdateLogView();logViewport.Attach();}if(githubLogView.Parent!=null&&githubViewport!=null)githubViewport.Attach();UpdateBusyControls();ApplyCompactLayout();Motion.Enter(content,preview,220,direction);
     }
     static string Format(object value) { if(value==null)return "未检测"; if(value is bool)return (bool)value?"是":"否"; var text=Convert.ToString(value);if(text=="healthy")return "完整";if(text=="missing")return "未找到";if(text=="incomplete")return "组件不完整";return text; }
     static string RuntimeMode(object value) { var text=Convert.ToString(value);if(text=="DesktopNative")return "桌面原生";if(text=="OfficialStandalone")return "官方独立 CLI";return "需要检查"; }
@@ -521,7 +534,7 @@ public partial class MainWindow : Window {
         return remoteRelay.IsChecked==true ? "通过 "+ProxySummary()+" 转发，安装 Windows 服务并设置 chatgpt.com 的系统 hosts 映射" : "跳过安装";
     }
     static string ModelSettingLabel(object model,object effort){return ModelLabels.Display(Convert.ToString(model))+" / "+EffortLabels.Display(Convert.ToString(effort));}
-    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"在工作盘创建目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入 HERO 中文完整规则及实现、交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\n电脑操作检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n"+OfficialCliAutoUpdate.Label+"："+(officialCliAutoUpdate.IsChecked==true?"启用":"停用")+"\n"+OfficialDesktopInstaller.UpdateAction+"："+(desktopUpdate.IsChecked==true?"发现新版时在最后一步使用官网安装器":"跳过")+"\n执行顺序：前置检查 → 配置、目录及电脑操作 → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具 → 桌面更新。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
+    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"在工作盘创建目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入开发与交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\n电脑操作检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n"+OfficialCliAutoUpdate.Label+"："+(officialCliAutoUpdate.IsChecked==true?"启用":"停用")+"\n"+OfficialDesktopInstaller.UpdateAction+"："+(desktopUpdate.IsChecked==true?"发现新版时在最后一步使用官网安装器":"跳过")+"\n执行顺序：前置检查 → 配置、目录及电脑操作 → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具 → 桌面更新。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
     void ActionCard(string title,string description,string label,string op,bool danger) {
         var p=Card(title,description); p.Children.Add(Button(label,async()=>await Run(op,title,true),!danger));
     }
@@ -622,14 +635,46 @@ public partial class MainWindow : Window {
         else pendingInitializationRetry["retryStages"]=String.Join(",",incompleteInitializationStages);
         await BeginInitialization();
     }
+    sealed class BackupRow {
+        public Dictionary<string,object> Entry {get;private set;}
+        public string Title {get;private set;}
+        public string Description {get;private set;}
+        public Brush Ink {get;private set;}
+        public string Location {get;private set;}
+        internal BackupRow(Dictionary<string,object> entry,bool available){
+            Entry=entry;
+            Title=(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"  ·  "+Core.Value(entry,"version","版本未记录");
+            Description=Core.Value(entry,"time","时间未记录")+"  ·  "+Core.Value(entry,"detail","");
+            Ink=available?TextBrush:MutedBrush;
+            Location=Core.Value(entry,"path","");
+        }
+    }
+    double backupScrollOffset;
     void BackupPage(){
         subtitle.Text="查看、回滚 Codex 备份，或备份和还原 Windows 凭据。";
         var r=Card("恢复与回滚","可以恢复初始化配置。使用官方独立 CLI 时，也可恢复该 CLI 的历史版本。");
         rollbackList=new ListBox{ItemContainerStyle=(Style)Resources["KitRollbackItem"],Background=B("#101620"),Foreground=TextBrush,BorderThickness=new Thickness(0),MaxHeight=280,MinHeight=70,HorizontalContentAlignment=HorizontalAlignment.Stretch,Padding=new Thickness(6),Margin=new Thickness(0,2,0,10)};
         ScrollViewer.SetHorizontalScrollBarVisibility(rollbackList,ScrollBarVisibility.Disabled);
+        ScrollViewer.SetCanContentScroll(rollbackList,true);
         VirtualizingPanel.SetScrollUnit(rollbackList,ScrollUnit.Pixel);
+        VirtualizingPanel.SetVirtualizationMode(rollbackList,VirtualizationMode.Recycling);
+        rollbackList.ItemTemplate=(DataTemplate)Resources["BackupRow"];
         var entries=status!=null&&status.ContainsKey("rollbackEntries")?status["rollbackEntries"] as System.Collections.IEnumerable:null;
-        if(entries!=null)foreach(var value in entries){var entry=value as Dictionary<string,object>;if(entry==null)continue;var row=new StackPanel{Margin=new Thickness(8,5,8,5)};row.Children.Add(T((Core.Value(entry,"kind","")=="init"?"初始化配置":"保护器 CLI")+"  ·  "+Core.Value(entry,"version","版本未记录"),14,CanRollback(entry)?TextBrush:MutedBrush));row.Children.Add(T(Core.Value(entry,"time","时间未记录")+"  ·  "+Core.Value(entry,"detail",""),12,MutedBrush));var item=new ListBoxItem{Tag=entry,Content=row,ToolTip=Core.Value(entry,"path",""),HorizontalContentAlignment=HorizontalAlignment.Stretch};rollbackList.Items.Add(item);if(Core.Value(entry,"id","")==selectedRollbackId)rollbackList.SelectedItem=item;}
+        if(entries!=null){
+            var rows=entries.OfType<Dictionary<string,object>>().Select(entry=>new BackupRow(entry,CanRollback(entry))).ToList();
+            rollbackList.ItemsSource=rows;
+            if(!String.IsNullOrEmpty(selectedRollbackId))
+                rollbackList.SelectedItem=rows.FirstOrDefault(x=>Core.Value(x.Entry,"id","")==selectedRollbackId);
+        }
+        var offset=backupScrollOffset;
+        rollbackList.AddHandler(ScrollViewer.ScrollChangedEvent,new ScrollChangedEventHandler((s,e)=>{
+            if(s!=rollbackList)return;
+            var viewer=e.OriginalSource as ScrollViewer;
+            if(offset>0&&viewer!=null&&viewer.ViewportHeight>0){
+                viewer.ScrollToVerticalOffset(offset);offset=0;return;
+            }
+            backupScrollOffset=e.VerticalOffset;
+        }));
         if(rollbackList.Items.Count==0)r.Children.Add(T(Core.Value(status,"rollbackError","").Length>0?Core.Value(status,"rollbackError",""):status==null?"正在读取可回滚备份，请刷新列表。":"暂未发现初始化备份或独立 CLI 历史缓存。",13,MutedBrush));
         r.Children.Add(rollbackList);
         rollbackButton=Button("回滚所选项",async()=>{var entry=SelectedRollbackEntry();if(CanRollback(entry))await Run("rollback-selected","回滚所选项",true,new Dictionary<string,object>{{"rollbackId",Core.Value(entry,"id","")}},RollbackSummary(entry));},false);
@@ -643,7 +688,7 @@ public partial class MainWindow : Window {
         },false);
         rollbackList.SelectionChanged+=(s,e)=>{selectedRollbackId=Core.Value(SelectedRollbackEntry(),"id","");UpdateRollbackActions();};
         UpdateRollbackActions();
-        Row(r,rollbackButton,rollbackFolderButton,Button("刷新备份列表",async()=>{if(!busy){await RefreshStatusQuietly();Navigate("备份与回滚");}},false),rollbackDeleteButton);
+        Row(r,rollbackButton,rollbackFolderButton,Button("刷新备份列表",async()=>{if(!busy&&!readingStatus)await RefreshStatusQuietly();},false),rollbackDeleteButton);
         var credentials=Card("Windows 凭据","使用 Windows 向导选择备份位置或要还原的备份文件。");
         Row(credentials,
             Button("Windows 凭据备份",()=>OpenWindowsCredentialWizard("B"),false),
@@ -656,8 +701,8 @@ public partial class MainWindow : Window {
         }catch(Exception ex){Error(ex);}
     }
     Dictionary<string,object> SelectedRollbackEntry(){
-        var item=rollbackList==null?null:rollbackList.SelectedItem as ListBoxItem;
-        return item==null?null:item.Tag as Dictionary<string,object>;
+        var row=rollbackList==null?null:rollbackList.SelectedItem as BackupRow;
+        return row==null?null:row.Entry;
     }
     bool CanRollback(Dictionary<string,object> entry){
         object available;
@@ -740,6 +785,7 @@ public partial class MainWindow : Window {
             status=new Dictionary<string,object>{{"runtimeMode",mode}};Navigate("CLI 管理");UpdateLayout();
             var buttons=InitializationFlowTests.Descendants<Button>(content).Select(x=>Convert.ToString(x.Content)).ToArray();foreach(var label in new[]{"安装 / 修复保护","更新官方独立 CLI","更新桌面版原生CLI","诊断助手","卸载启动保护"})if(!buttons.Contains(label))throw new InvalidDataException("CLI action missing: "+label);
             if(buttons.Contains("重新检测 CLI")!=(mode=="Unknown"))throw new InvalidDataException("CLI status action mismatch");
+            if(mode!="Unknown"&&!officialCliAutoUpdateEnabled.HasValue&&!buttons.Contains("重新检测自动更新"))throw new InvalidDataException("Auto-update status cannot be rechecked");
             repairTab=4;Navigate("连接与修复");if(!InitializationFlowTests.Descendants<Button>(content).Any(x=>Convert.ToString(x.Content)=="清理已废弃配置"))throw new InvalidDataException("Config cleanup missing");
             repairTab=3;Navigate("连接与修复");if(!InitializationFlowTests.Descendants<Button>(content).Any(x=>Convert.ToString(x.Content)=="修复桌面启动组件"))throw new InvalidDataException("Startup repair missing");
         }
@@ -761,7 +807,7 @@ public partial class MainWindow : Window {
         updatePageDescription=p.Children.OfType<TextBlock>().First();updatePageNotes=T("",14,Accent);updatePageDownload=Button("下载并更新",async()=>await InstallUpdate(),true);p.Children.Add(updatePageNotes);p.Children.Add(updatePageDownload);RefreshUpdatePage();
         var networkCard=Card("GitHub 下载加速","官方下载较慢时，工具会尝试更快的镜像。下载使用你已设置的代理。");
         networkCard.Children.Add(githubMirrors);networkCard.Children.Add(T("自定义镜像地址（可选，需以 https:// 开头）",12,MutedBrush));networkCard.Children.Add(githubCustomMirror);
-        networkCard.Children.Add(T("顺序：官方 → 自定义 → 内置 10 个镜像",12,MutedBrush));
+        var order=T("顺序：官方 → 自定义 → 内置 10 个镜像",12,MutedBrush);order.Margin=new Thickness(0,10,0,6);networkCard.Children.Add(order);
         networkCard.Children.Add(T("内置站点："+GitHubTransfer.BuiltInMirrorNames,12,MutedBrush));
         Row(networkCard,Button("保存下载设置",()=>{try{if(preview){banner.Text="设计预览不会保存下载设置。";return;}NetworkOptions().Save(Core.NetworkSettingsPath);networkSettingsError="";banner.Text="GitHub 下载设置已保存";}catch(Exception ex){Error(ex);}},true));
         if(networkSettingsError.Length>0)networkCard.Children.Add(T(networkSettingsError,12,MutedBrush));
@@ -775,16 +821,19 @@ public partial class MainWindow : Window {
     void LogsPage(){
         subtitle.Text="向上滚动可查看之前的记录，回到底部继续跟随。";
         var viewed=VisibleRecord();
-        var p=Card(viewed!=null?viewed.title:operationTitle.Length>0?operationTitle:"执行日志","可复制当前记录，也可打开文件夹查看历史日志。");
+        var p=Card(viewed!=null?viewed.title:operationTitle.Length>0?operationTitle:"执行日志",viewed==null&&operationTitle.Length==0?"暂无操作记录。检查状态或执行任务后，日志会显示在这里。":"可复制当前记录，也可打开文件夹查看历史日志。");
         AddLogHistory(p);
         p.Children.Add(log);
         var clear=Button("清除日志",RequestClearLogs,false);
         clear.Background=MorandiTheme.Danger;
         clear.Foreground=Brushes.White;
+        var header=(DockPanel)p.Children[0];
+        clear.Margin=new Thickness(8,0,0,0);clear.Padding=new Thickness(10,5,10,5);
+        DockPanel.SetDock(clear,Dock.Right);header.Children.Insert(0,clear);
         Row(p,LatestLogButton(),Button(showRawLog?"查看中文日志":"查看原始日志",()=>{showRawLog=!showRawLog;if(viewedLogRecord!=null)viewedLogRecord.ShowRaw=showRawLog;UpdateLogView();Navigate("日志");},false),
             Button("打开日志目录",()=>Open(Core.Logs),false),
             Button("复制日志",async()=>await CopyText(LogToCopy(),"已复制当前显示的日志"),false),
-            Button("复制反馈信息",async()=>await CopyText(FeedbackText(),"已复制版本、操作和日志"),false),clear);
+            Button("复制反馈信息",async()=>await CopyText(FeedbackText(),"已复制版本、操作和日志"),false));
     }
     Button LatestLogButton(){return Button("回到最新日志",()=>{var expander=log.Parent as Expander;if(expander!=null)expander.IsExpanded=true;logViewport.Latest();},false);}
     string LogToCopy(){return log.Text.Length>0?log.Text:"尚无日志";}
@@ -816,8 +865,6 @@ public partial class MainWindow : Window {
     bool receivedStatus;
     async Task WaitForStatus(Process worker){
         await WaitForWorkerExit(worker);
-        logInputComplete=true;
-        ReadLog();
         if(worker.ExitCode!=0)return;
         if(!receivedStatus)throw new InvalidDataException("未能读取配置结果，请查看日志后重试。");
         Motion.Progress(progress,100,preview);
@@ -830,6 +877,7 @@ public partial class MainWindow : Window {
             UpdateStageView();
         }
         await exit;
+        logInputComplete=true;
         ReadLog();
         UpdateStageView();
     }
@@ -852,24 +900,24 @@ public partial class MainWindow : Window {
             if(op=="relay-enable" && proxy==0)throw new InvalidOperationException("请先勾选上方的代理配置并选择端口。");
             if(op=="relay-enable")confirmationText="使用当前代理 "+new System.Net.IPEndPoint(System.Net.IPAddress.Parse(Core.Value(options,"proxyHost",Core.DefaultProxyHost)),proxy)+" 添加 chatgpt.com 的系统 hosts 映射，并安装随 Windows 启动的 CodexInitKitRelay 服务。关闭工具后继续转发，可在此关闭并移除。";
             if(confirm && !Confirm(title,confirmationText??Impact(op)))return;
-            CancelModelRefresh();
+            if(initialize||op=="status"||op=="official-cli-update"||op=="rollback-selected")CancelModelRefresh();
             if(configOperation)compatibilityAdvice="";
             if(coreOperation)desktopCoreAdvice="";
             if(initialize){lastInitializationOptions=new Dictionary<string,object>(options);lastInitializationOptions.Remove("allowCloseRunningApp");lastInitializationOptions.Remove("closeApprovedProcesses");lastInitializationOptions.Remove("deferDesktopComponents");incompleteInitializationStages=new string[0];initBrowserRepair=Convert.ToBoolean(options["browserRepair"]);initializationProgress.Reset(options,initGuard);initializationStarted=DateTime.UtcNow;}
-            busy=true; activeOperation=op; operationTitle=title; banner.Text=title+" · 正在启动"; progress.BeginAnimation(ProgressBar.ValueProperty,null);
+            statusRequest++;readingStatus=false;busy=true; activeOperation=op; operationTitle=title; banner.Text=title+" · 正在启动"; progress.BeginAnimation(ProgressBar.ValueProperty,null);
             progress.Value=0;statusDone=-1;receivedStatus=false;statusPercent.Visibility=op=="status"?Visibility.Visible:Visibility.Collapsed;
             progress.IsIndeterminate=op!="status"&&Motion.Enabled(preview);operationActivity.Visibility=Visibility.Visible;operationActivity.State="running";
             if(initialize&&page=="初始化"&&wizard==2)Navigate("初始化");
             UpdateBusyControls();
             if(op=="doctor"){diagnosisContext=null;diagnosticAdvice="";}
             if(op=="model-network-check")modelNetworkReport=null;
-            var id=Guid.NewGuid().ToString("N"); lastLog=OperationLogPath(id);BeginRecord(id,title,lastLog,initialize);rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;renderedComplete=false;logViewport.Reset();
+            var id=Guid.NewGuid().ToString("N"); lastLog=OperationLogPath(id);BeginRecord(id,title,lastLog,initialize);rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;lastLogSize=-1;parsedLineCount=parsedLogLength=0;logViewport.Reset();
             using(var process=StartOperation(op,id,disk,proxy,op=="initialize"&&initGuard,options)) {
                 var wait=op=="status"?WaitForStatus(process):WaitForWorkerExit(process);
                 if(startupRead && IsVisible && !wait.IsCompleted)
                     await ShowWaitWhile(CreateReadDialog(),wait);
                 else await wait;
-                logInputComplete=true;ReadLog();FinishRecord(process.ExitCode==0?"complete":process.ExitCode==2?"partial":"failed",initialize?initializationSummary:chineseLogText); progress.IsIndeterminate=false;
+                FinishRecord(process.ExitCode==0?"complete":process.ExitCode==2?"partial":"failed",initialize?initializationSummary:chineseLogText); progress.IsIndeterminate=false;
                 if(configOperation){if(compatibilityAdvice.Length==0)compatibilityAdvice=chineseLogText;banner.Text=process.ExitCode==0?"配置检查完成 · 文件结果已显示；会话参数警告需单独验证":"配置处理未全部完成 · 请查看结果和日志";progress.Value=100;repairTab=4;Navigate("连接与修复");}
                 else if(coreOperation){if(desktopCoreAdvice.Length==0)desktopCoreAdvice=chineseLogText;banner.Text=process.ExitCode==0?"桌面启动组件检查完成 · 请查看结果":"桌面启动检查或修复未完成 · 请查看原因";progress.Value=100;repairTab=3;Navigate("连接与修复");if(process.ExitCode!=0&&!preview)MessageBox.Show(this,desktopCoreAdvice,title,MessageBoxButton.OK,MessageBoxImage.Warning);}
                 else if(op=="doctor"){diagnosticAdvice=DiagnosticAdvice.Build(diagnosisContext,process.ExitCode,rawDiagnosticText);var completed=process.ExitCode==0||DiagnosticAdvice.CompletedReport(rawDiagnosticText);banner.Text=completed?"诊断完成 · 已生成操作建议":"诊断未完成 · 已生成排查建议";if(completed)progress.Value=100;repairTab=0;Navigate("连接与修复");if(!preview)CreateDiagnosticDialog().ShowDialog();}
@@ -905,13 +953,34 @@ public partial class MainWindow : Window {
         if(showInitializationResult){if(!initCancelled&&initExitCode==0&&initializationProgress.Outcome.Length==0){initExitCode=2;initError="未收到完整的执行摘要，未确认的步骤需检查后重试。";}RecoverInitializationResult(initExitCode,initError,initCancelled);initializationState=initCancelled?"cancelled":initExitCode==0?"complete":initExitCode==2?"partial":"failed";FinishRecord(initializationState,String.IsNullOrWhiteSpace(initError)?initializationSummary:initError);wizard=2;Navigate("初始化");RestoreInitializationWindow();if(!ShowInitializationResult(initExitCode,initError,initCancelled,initBrowserRepair))RestoreInitializationWindow();}
         if(op=="status"&&receivedStatus)RefreshModelsInBackground();
         if(refreshStatus && !preview) await RefreshStatusQuietly();
-        if((op=="rollback-selected"||op=="rollback-delete-all")&&!preview){await RefreshStatusQuietly();if(page=="备份与回滚")Navigate(page);}
+        if((op=="rollback-selected"||op=="rollback-delete-all")&&!preview)await RefreshStatusQuietly();
     }
     void ReadLog() {
         if(!File.Exists(lastLog))return;
-        string text; using(var fs=new FileStream(lastLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))using(var reader=new StreamReader(fs,Encoding.UTF8))text=reader.ReadToEnd();
-        if(text==rawLogText && chineseLogText.Length>0 && renderedComplete==logInputComplete)return;
-        rawLogText=text;renderedComplete=logInputComplete;var display=new StringBuilder();var diagnostic=new StringBuilder();var lines=text.Split('\n');for(int index=0;index<lines.Length;index++) {var line=lines[index];if(!logInputComplete&&index==lines.Length-1&&!text.EndsWith("\n"))break;
+        string text;
+        using(var fs=new FileStream(lastLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
+            if(!logInputComplete&&lastLogSize==fs.Length&&rawLogText.Length>0)return;
+            using(var reader=new StreamReader(fs,Encoding.UTF8)){
+                text=reader.ReadToEnd();
+                lastLogSize=fs.Position;
+            }
+        }
+        // Only complete lines have effects. A new read may finish a partial UTF-8 line.
+        int end=logInputComplete?text.Length:text.LastIndexOf('\n')+1;
+        bool append=parsedLogLength>0&&parsedLogLength<=end&&parsedLogLength<=rawLogText.Length
+            &&String.CompareOrdinal(text,0,rawLogText,0,parsedLogLength)==0;
+        if(!append){parsedLogLength=parsedLineCount=0;progressReadLine=-1;}
+        if(append&&end==parsedLogLength&&text==rawLogText)return;
+        rawLogText=text;
+        var display=new StringBuilder(append?chineseLogText:"");
+        var diagnostic=new StringBuilder(append?rawDiagnosticText:"");
+        int start=parsedLogLength;
+        while(start<end){
+            int stop=text.IndexOf('\n',start);
+            if(stop<0)stop=end;
+            string line=text.Substring(start,stop-start).TrimEnd('\r');
+            int index=parsedLineCount++;
+            start=stop+1;
             if(line.StartsWith("@@NETWORK_RESULT@@")){try{var networkResult=Core.ReadJson(line.Substring("@@NETWORK_RESULT@@".Length).Trim());modelNetworkReport=networkResult;display.AppendLine(Core.Value(networkResult,"summary","模型线路检查结果已更新"));}catch{display.AppendLine("模型线路检查结果无法读取，请查看原始日志。");}}
             else if(line.StartsWith("@@BROWSER@@")){try{browserReport=Core.ReadJson(line.Substring(11).Trim());foreach(var item in new[]{new[]{"integrity","组件完整性"}})display.AppendLine(item[1]+"："+DesktopLocalization.TranslateText(Core.Value(browserReport,item[0],"未检查")));}catch{display.AppendLine("浏览器结果无法读取。");}}
             else if(line.StartsWith("@@INIT_RESULT@@")){try{var result=Core.ReadJson(line.Substring(15).Trim());initializationSummary=DesktopLocalization.TranslateText(Core.Value(result,"summary",""),true);if(index>progressReadLine){initializationProgress.Finish(result);initializationDesktopReport=result;initializationDesktopUpdatePending=IsDesktopUpdatePending(result);object stepValues;if(result.TryGetValue("steps",out stepValues)&&stepValues is System.Collections.IEnumerable)incompleteInitializationStages=((System.Collections.IEnumerable)stepValues).Cast<object>().OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();initializationState=Core.Value(result,"state","failed");progressReadLine=index;}display.AppendLine(initializationSummary);}catch{display.AppendLine("初始化结果无法读取。");}}
@@ -931,11 +1000,12 @@ public partial class MainWindow : Window {
             else if(line.StartsWith("@@STATUS@@")) {try{status=Core.ReadJson(line.Substring(10).Trim());ApplyCliDetection(status);ApplyOfficialCliAutoUpdateStatus(status);receivedStatus=true;}catch{display.AppendLine("状态输出格式无效，请查看原始日志。");} }
             else if(line.StartsWith("@@DIAGNOSIS@@")){try{diagnosisContext=Core.ReadJson(line.Substring(13).Trim());}catch{display.AppendLine("未能读取组件检查结果；建议将依据诊断输出生成。");}}
             else if(line.StartsWith("@@PROGRESS@@")) {try{var p=Core.ReadJson(line.Substring(12).Trim());if(activeOperation=="initialize"&&index>progressReadLine){initializationProgress.Apply(p);progressReadLine=index;}banner.Text=ProgressTitle(Core.Value(p,"title",operationTitle));int step,total;if(int.TryParse(Core.Value(p,"step","0"),out step)&&int.TryParse(Core.Value(p,"total","0"),out total)&&total>1){progress.IsIndeterminate=false;progress.Value=100.0*Math.Max(0,step-1)/total;}display.AppendLine(banner.Text);}catch{display.AppendLine("阶段输出格式无效，请查看原始日志。");} }
-            else {diagnostic.AppendLine(line.TrimEnd('\r'));display.AppendLine(TranslateLogLine(line.TrimEnd('\r')));}
+            else {diagnostic.AppendLine(line);display.AppendLine(TranslateLogLine(line));}
         }
+        parsedLogLength=end;
         rawDiagnosticText=diagnostic.ToString();chineseLogText=display.ToString();
         try{DesktopLocalization.SaveChineseLog(lastLog,chineseLogText);}catch{if(!preview)banner.Text="中文日志暂时无法保存；原始日志仍可查看。";}
-        UpdateRecordText();UpdateLogView();UpdateStageView();
+        UpdateRecordText();UpdateLogView();
     }
     void VerifyChineseLogs(){
         var directory=Path.Combine(Path.GetTempPath(),"CodexKit-log-ui-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(directory);
@@ -949,8 +1019,13 @@ public partial class MainWindow : Window {
             toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));if(log.Text!=original||LogToCopy()!=original)throw new InvalidDataException("Raw log view or copy is not exact");
             panel=(StackPanel)((Border)content.Children[0]).Child;toggle=panel.Children.OfType<WrapPanel>().SelectMany(x=>x.Children.OfType<Button>()).First(x=>Convert.ToString(x.Content)=="查看中文日志");toggle.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));if(LogToCopy()!=chineseLogText||showRawLog)throw new InvalidDataException("Chinese view did not restore");
             File.WriteAllText(lastLog,original+"@@DESKTOP_CORE@@{",new UTF8Encoding(false));ReadLog();if(chineseLogText.Contains("桌面启动检查结果无法读取"))throw new InvalidDataException("Partial streaming record was treated as failure");
+            var completeLines=parsedLineCount;
+            File.AppendAllText(lastLog,"\"summary\":\"测试通过\"}\r\n日志末尾",new UTF8Encoding(false));ReadLog();
+            if(!desktopCoreAdvice.Contains("测试通过")||chineseLogText.Contains("日志末尾")||parsedLineCount!=completeLines+1)throw new InvalidDataException("Split record was missed or parsed twice");
+            logInputComplete=true;ReadLog();
+            if(!chineseLogText.EndsWith("日志末尾"+Environment.NewLine)||parsedLineCount!=completeLines+2)throw new InvalidDataException("Unterminated log line was lost at completion");
             File.WriteAllText(lastLog,"[FAIL] Missing file: 中文目录\\codex.exe",new UTF8Encoding(false));logInputComplete=true;ReadLog();if(!chineseLogText.Contains("缺少文件")||!chineseLogText.Contains("中文目录\\codex.exe"))throw new InvalidDataException("Final non-newline message was omitted");
-        }finally{lastLog="";rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;renderedComplete=false;initializationSummary="";Directory.Delete(directory,true);UpdateLogView();}
+        }finally{lastLog="";rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;lastLogSize=-1;parsedLineCount=parsedLogLength=0;desktopCoreAdvice="";initializationSummary="";Directory.Delete(directory,true);UpdateLogView();}
     }
     void PumpLogLayout(){
         var root=(FrameworkElement)Content;var width=root.ActualWidth>0?root.ActualWidth:Width;var height=root.ActualHeight>0?root.ActualHeight:Height;root.Measure(new Size(width,height));root.Arrange(new Rect(0,0,width,height));root.UpdateLayout();
@@ -977,9 +1052,11 @@ public partial class MainWindow : Window {
             if(!banner.Text.Contains("请刷新备份列表"))throw new InvalidDataException("Missing backup folder was not reported");
             rollbackList.SelectedIndex=2;if(rollbackButton.IsEnabled||!rollbackFolderButton.IsEnabled)throw new InvalidDataException("Incomplete backup could not be inspected independently of rollback");
             status=new Dictionary<string,object>();Navigate("备份与回滚");if(rollbackList.Items.Count!=0||rollbackButton.IsEnabled||rollbackFolderButton.IsEnabled||rollbackDeleteButton.IsEnabled)throw new InvalidDataException("Empty backup list enabled actions");
-            foreach(var mode in new[]{"DesktopNative","OfficialStandalone"})foreach(int width in new[]{940,1120}){
+            foreach(var mode in new[]{"DesktopNative","OfficialStandalone"})foreach(int width in new[]{800,940,1120}){
                 status=new Dictionary<string,object>{{"runtimeMode",mode}};Navigate("概览");var root=(FrameworkElement)Content;root.Measure(new Size(width,720));root.Arrange(new Rect(0,0,width,720));root.UpdateLayout();
-                var hero=(StackPanel)((Border)content.Children[0]).Child;var notice=hero.Children.OfType<TextBlock>().FirstOrDefault(x=>x.Name=="DataPreservationNotice");var label=notice;var actions=hero.Children.OfType<Grid>().First();var start=actions.Children.OfType<Button>().First();
+                var guide=InitializationFlowTests.Descendants<Button>(content).Single(x=>x.Name=="OfficialCliGuide");
+                if((guide.Visibility==Visibility.Visible)!=(mode=="DesktopNative"))throw new InvalidDataException("CLI guide does not match the saved mode");
+                var hero=(StackPanel)((Grid)((Border)content.Children[0]).Child).Children[0];var notice=hero.Children.OfType<TextBlock>().FirstOrDefault(x=>x.Name=="DataPreservationNotice");var label=notice;var actions=hero.Children.OfType<Grid>().First();var start=actions.Children.OfType<Button>().First();
                 if(label==null||label.Text!="初始化会保留你的对话和项目文件"||label.Foreground!=MutedBrush||Convert.ToString(notice.ToolTip)!="初始化会备份并重建配置，保留现有对话记录和项目文件。")throw new InvalidDataException("Overview data-preservation notice or tooltip is missing");
                 if(notice.ActualWidth>=hero.ActualWidth||notice.ActualHeight>20||notice.ActualWidth<label.DesiredSize.Width-label.Margin.Left-label.Margin.Right-1||label.ActualHeight<label.DesiredSize.Height-label.Margin.Top-label.Margin.Bottom-1)throw new InvalidDataException("Overview notice stretched or clipped at width "+width);
                 if(Math.Abs(notice.TranslatePoint(new Point(),hero).X-start.TranslatePoint(new Point(),hero).X)>1||notice.TranslatePoint(new Point(),hero).Y<actions.TranslatePoint(new Point(0,actions.ActualHeight),hero).Y+7)throw new InvalidDataException("Overview notice is not below and left-aligned with initialization");
@@ -1028,16 +1105,25 @@ public partial class MainWindow : Window {
             if(!logViewport.Following||log.VerticalOffset>2||log.HorizontalOffset>2)throw new InvalidDataException("New operation did not reset log following");
         }finally{wizard=0;rawLogText="";chineseLogText="";showRawLog=false;logViewport.Reset();Navigate("日志");}
     }
+    bool readingStatus;
+    int statusRequest;
     async Task RefreshStatusQuietly() {
+        var request=++statusRequest;
+        readingStatus=true;
         try {
             var id=Guid.NewGuid().ToString("N");var statusLog=Path.Combine(Core.Logs,id+".log");
             using(var process=Core.StartWorker("status",id,Environment.SystemDirectory.Substring(0,1),0,false,null))
                 await Task.Run(()=>process.WaitForExit());
-            if(!File.Exists(statusLog))return;
+            if(request!=statusRequest||busy)return;
+            if(!File.Exists(statusLog)){banner.Text="未收到状态记录，请重新检测。";return;}
             string text;using(var fs=new FileStream(statusLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))using(var reader=new StreamReader(fs,Encoding.UTF8))text=reader.ReadToEnd();
-            Dictionary<string,object> refreshed=null;foreach(var line in text.Split('\n'))if(line.StartsWith("@@STATUS@@")){try{refreshed=Core.ReadJson(line.Substring(10).Trim());}catch{} }
-            if(refreshed!=null){status=refreshed;ApplyCliDetection(status);if(page=="概览"||page=="CLI 管理")Navigate(page);}
-        } catch { }
+            var line=text.Split('\n').LastOrDefault(x=>x.StartsWith("@@STATUS@@",StringComparison.Ordinal));
+            if(line==null){banner.Text="未收到检测结果，请重新检测。";return;}
+            status=Core.ReadJson(line.Substring(10).Trim());
+            ApplyCliDetection(status);ApplyOfficialCliAutoUpdateStatus(status);
+            if(page=="概览"||page=="CLI 管理"||page=="备份与回滚")Navigate(page);
+        } catch(Exception ex) {if(request==statusRequest)banner.Text="状态刷新失败 · "+DesktopLocalization.ExceptionText(ex);}
+        finally{if(request==statusRequest)readingStatus=false;}
     }
     static string ProgressTitle(string value) {
         var titles=new Dictionary<string,string>{{"Confirm folder-management drive","确认工作盘"},{"Run full initialization and backup","备份并完成初始化配置"},{"Install folder management and binding","安装文件夹管理并绑定工作区"},{"Check and repair CUA runtime","检查并按需修复电脑操作组件"},{"Install and verify Luna configuration","安装并校验 Luna 配置"},{"Rebuild proxy configuration","重建代理配置"},{"Rollback latest initialization backup","回滚最新初始化备份"},{"Check CUA runtime","检查电脑操作组件"},{"Repair CUA runtime","修复电脑操作组件"}};
@@ -1109,7 +1195,7 @@ public partial class MainWindow : Window {
     async Task CheckUpdates(bool silent) {
         if(preview){updateStatus.Text="设计预览不检查在线更新";return;}
         if(checkingUpdate)return;
-        try {checkingUpdate=true;updateStatus.Text="自动检查更新中…"; var proxy=Port();var host=ProxyHost(); var network=NetworkOptions();ResetGitHubLog();update=await Task.Run(()=>Core.CheckUpdate(proxy,host,network,GitHubLog));ApplyUpdateState();RefreshUpdatePage();}
+        try {checkingUpdate=true;updateNotice.Visibility=Visibility.Collapsed;updateStatus.Visibility=Visibility.Visible;updateStatus.Text="自动检查更新中…"; var proxy=Port();var host=ProxyHost(); var network=NetworkOptions();ResetGitHubLog();update=await Task.Run(()=>Core.CheckUpdate(proxy,host,network,GitHubLog));ApplyUpdateState();RefreshUpdatePage();}
         catch(Exception ex){updateStatus.Text="更新检查未完成";updateStatus.ToolTip=DesktopLocalization.ExceptionText(ex);RecordUiError(ex,false);if(page=="更新与下载"&&updatePageDescription!=null)updatePageDescription.Text="检查未完成，可在下载记录中查看原因后重试。";}
         finally {checkingUpdate=false;}
     }
@@ -1118,14 +1204,17 @@ public partial class MainWindow : Window {
     void ApplyUpdateState() {
         var newer=update!=null && new Version(Core.Value(update,"version","0.0.0"))>new Version(Core.Version);
         updateNotice.Visibility=newer?Visibility.Visible:Visibility.Collapsed;updateNotice.ToolTip=newer?"更新到 v"+Core.Value(update,"version",""):null;
-        updateStatus.Text=newer?"检测到更新 v"+Core.Value(update,"version",""):"已是最新版本";updateStatus.ToolTip=null;
+        updateStatus.Visibility=newer?Visibility.Collapsed:Visibility.Visible;
+        if(newer)updateNotice.Content="更新到 v"+Core.Value(update,"version","");
+        else updateStatus.Text="已是最新版本";
+        updateStatus.ToolTip=null;
     }
     async Task InstallUpdate() {
         if(preview){banner.Text="设计预览不执行下载更新。";return;}
         if(busy){banner.Text="请等待当前操作完成后再更新。";return;}
         if(update==null || new Version(Core.Value(update,"version","0.0.0"))<=new Version(Core.Version))return;
-        try{busy=true;updateNotice.IsEnabled=false;progress.IsIndeterminate=true;updateStatus.Text="正在下载并校验更新…";var stage=await Core.DownloadUpdate(update,Port(),ProxyHost(),NetworkOptions(),GitHubLog);Core.ScheduleUpdate(stage);busy=false;Application.Current.Shutdown();}
-        catch(Exception ex){updateStatus.Text="更新未完成，可点击重试";Error(ex);}finally{busy=false;updateNotice.IsEnabled=true;progress.IsIndeterminate=false;}
+        try{busy=true;updateNotice.Visibility=Visibility.Collapsed;updateStatus.Visibility=Visibility.Visible;progress.IsIndeterminate=true;updateStatus.Text="正在下载并校验更新…";var stage=await Core.DownloadUpdate(update,Port(),ProxyHost(),NetworkOptions(),GitHubLog);Core.ScheduleUpdate(stage);busy=false;Application.Current.Shutdown();}
+        catch(Exception ex){updateNotice.Content="重试更新";updateNotice.Visibility=Visibility.Visible;updateStatus.Visibility=Visibility.Collapsed;Error(ex);}finally{busy=false;progress.IsIndeterminate=false;}
     }
 }
 }

@@ -52,8 +52,9 @@ internal sealed class InitializationProgress {
         if(!missing)return;
         Outcome=cancelled?"cancelled":code==0||code==2?"partial":"failed";
         foreach(var stage in Stages.Where(x=>x.State=="pending"||x.State=="running")){
-            stage.State=cancelled?"skipped":"uncertain";
-            stage.Detail=cancelled?"已取消，未执行":String.IsNullOrWhiteSpace(error)?"未收到完成结果；重试前会先检查已保存内容。":error;
+            bool skipped=cancelled&&stage.State=="pending";
+            stage.State=skipped?"skipped":"uncertain";
+            stage.Detail=skipped?"已取消，未执行":String.IsNullOrWhiteSpace(error)?"未收到完成结果，重试前会先检查已保存内容。":error;
         }
     }
     internal int Finished {get{return Stages.Count(x=>x.State=="complete"||x.State=="incomplete"||x.State=="uncertain"||x.State=="skipped");}}

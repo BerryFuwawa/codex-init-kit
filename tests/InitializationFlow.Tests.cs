@@ -23,8 +23,7 @@ public static class InitializationFlowTests {
     static void Navigate(MainWindow window,string page){Call(window,"Navigate",page);}
     static void Click(Button button){button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));}
     static Button OverviewStart(MainWindow window){
-        var content=(StackPanel)Field(window,"content");var hero=(StackPanel)((Border)content.Children[0]).Child;
-        return hero.Children.OfType<Grid>().First().Children.OfType<Button>().First();
+        return Descendants<Button>((StackPanel)Field(window,"content")).Single(button=>Equals(button.Content,"开始初始化"));
     }
     sealed class Scenario:IDisposable {
         internal readonly MainWindow Window;internal readonly Task Task;internal readonly string Root,Log;

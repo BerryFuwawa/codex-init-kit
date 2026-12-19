@@ -103,7 +103,15 @@ public static class CurrentModelSettingsTests {
                 childEffort.SelectedItem="xhigh";
                 Assert(limit.IsEnabled,"Manual assignment does not allow editing the concurrent subagent limit");
                 limit.Text="4";
-                window.ApplyModelCatalog(ReadList());
+                var pending=type.GetField("pendingModels",flags);
+                var working=type.GetField("busy",flags);
+                var incoming=ReadList();
+                working.SetValue(window,true);pending.SetValue(window,incoming);
+                type.GetMethod("ApplyPendingModels",flags).Invoke(window,null);
+                Assert(ReferenceEquals(pending.GetValue(window),incoming),"Busy UI lost a model refresh");
+                working.SetValue(window,false);
+                type.GetMethod("UpdateBusyControls",flags).Invoke(window,null);
+                Assert(pending.GetValue(window)==null&&ReferenceEquals(type.GetField("modelCatalog",flags).GetValue(window),incoming),"Idle UI did not apply the queued model list");
                 Assert(Equals(combo("parentModel").SelectedItem,"gpt-6.2-sol")&&Equals(parentEffort.SelectedItem,"ultra")&&Equals(combo("childModel").SelectedItem,"gpt-6.2-astra")&&Equals(childEffort.SelectedItem,"xhigh")&&limit.Text=="4","Refresh changed manual selections");
                 Assert(combo("parentModel").Items.Contains("future/model")&&!combo("childModel").Items.Contains("gpt-5.6-terra"),"New model or exclusion missing from pickers");
 

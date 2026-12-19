@@ -19,23 +19,26 @@ public partial class MainWindow {
     Border workspaceTabSlot;
     double workspaceTabWidth;
 
+    bool CheckNetworkStep(){
+        Control field=port;
+        try{Port();field=proxyHost;ProxyHost();return true;}
+        catch(InvalidOperationException ex){
+            if(configurationTab!=NetworkStep)GoToConfigurationStep(NetworkStep);
+            Error(ex);field.Focus();return false;
+        }
+    }
+
     void GoToConfigurationStep(int step){
         int previous=configurationTab;
         bool slide=page=="初始化"&&wizard==0&&previous!=step;
         configurationTab=step;
-        Navigate("初始化");
-        if(slide){
-            int[] positions={0,1,3,2};
-            Motion.Travel(content,positions[step]>positions[previous]?1:-1,preview);
-        }
+        int[] positions={0,1,3,2};
+        ShowPage("初始化",slide?Math.Sign(positions[step]-positions[previous]):0);
         pageScroll.ScrollToTop();
     }
 
     Button ConfigurationTab(string caption,int step){
-        var button=Button(caption,()=>GoToConfigurationStep(step),configurationTab==step);
-        button.Padding=new Thickness(14,7,14,7);
-        button.Margin=new Thickness(0,0,5,0);
-        return button;
+        return TabButton(caption,()=>GoToConfigurationStep(step),configurationTab==step);
     }
 
     void ConfigurationTabs(){

@@ -6,8 +6,9 @@ public partial class MainWindow {
     readonly Dictionary<string,OperationRecord> operationRecords=new Dictionary<string,OperationRecord>();
     readonly StackPanel wizardActions=new StackPanel();
     LogViewport githubViewport;
-    static readonly string[] BusyActionPrefixes=new[]{"开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查电脑操作组件","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","清除日志","仅重试","重新执行初始化","启动 Codex"};
+    static readonly string[] BusyActionPrefixes=new[]{"重新检测","刷新备份列表","开启远控转发","关闭远控转发","确认并开始","保存代理","检查已保存","检查组件","修复组件","检查更新","下载并更新","更新官方","更新桌面","仅保存","保存 WS","保存下载","修复并启动","修复连接","检查连接","检查 WebSocket","验证重启","检查电脑操作组件","检查并修复","开始诊断","安装 /","卸载启动","恢复原始","撤销 WebSocket","清理已","清除日志","仅重试","重新执行初始化","启动 Codex"};
     void UpdateBusyControls(){
+        if(!busy)ApplyPendingModels();
         bool locked=busy&&activeOperation=="initialize";
         foreach(var control in new Control[]{drive,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,guard,cliNative,cliStandalone,parentModel,parentEffort,githubMirrors})control.IsEnabled=!locked;
         UpdateCredentialManagement();
@@ -40,7 +41,12 @@ public partial class MainWindow {
     void UpdateRecordText(){if(activeRecord!=null&&activeRecord.rawPath==lastLog){activeRecord.Raw=rawLogText;activeRecord.Chinese=chineseLogText;}}
     void DisplayOperationLog(){var record=VisibleRecord();if(record==null){logViewport.SetText(showRawLog?rawLogText:chineseLogText);return;}if(record!=viewedLogRecord){RememberReading();viewedLogRecord=record;showRawLog=record.ShowRaw;record.LoadText();logViewport.SetText(showRawLog?record.Raw:record.Chinese);logViewport.Load(record.Reading);}else{record.LoadText();logViewport.SetText(showRawLog?record.Raw:record.Chinese);}}
     List<OperationRecord> LogHistory(){var records=preview?new List<OperationRecord>():OperationRecord.History(Core.Logs);foreach(var record in records)if(!operationRecords.ContainsKey(record.rawPath))operationRecords[record.rawPath]=record;return operationRecords.Values.OrderByDescending(x=>DateTime.Parse(x.started)).ToList();}
-    void AddLogHistory(StackPanel panel){var records=LogHistory();if(records.Count==0)return;var picker=new ComboBox{ItemsSource=records,Style=(Style)Resources["KitCombo"],HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,0,0,10),ToolTip="按时间选择操作。历史记录只读，不自动重新执行。"};picker.SelectedItem=VisibleRecord();picker.SelectionChanged+=(s,e)=>{RememberReading();selectedLogRecord=picker.SelectedItem as OperationRecord;Navigate("日志");};panel.Children.Add(picker);}
+    void AddLogHistory(StackPanel panel){var records=LogHistory();if(records.Count==0)return;var picker=new ComboBox{ItemsSource=records,Style=(Style)Resources["KitCombo"],HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,0,0,10),ToolTip="按时间选择操作。历史记录只读，不自动重新执行。"};
+        picker.ItemsPanel=(ItemsPanelTemplate)Resources["LogHistoryItems"];
+        ScrollViewer.SetCanContentScroll(picker,true);
+        VirtualizingPanel.SetScrollUnit(picker,ScrollUnit.Pixel);
+        VirtualizingPanel.SetVirtualizationMode(picker,VirtualizationMode.Recycling);
+        picker.SelectedItem=VisibleRecord();picker.SelectionChanged+=(s,e)=>{RememberReading();selectedLogRecord=picker.SelectedItem as OperationRecord;Navigate("日志");};panel.Children.Add(picker);}
     static string[] LogFilesToClear(string directory){
         if(directory==null)return new string[0];
         CodexKit.Native.NativeData.NoLinks(directory);
@@ -86,7 +92,8 @@ public partial class MainWindow {
             lastLog=operationTitle="";
             rawLogText=rawDiagnosticText=chineseLogText="";
             localizedLines.Clear();
-            showRawLog=logInputComplete=renderedComplete=false;
+            showRawLog=logInputComplete=false;
+            lastLogSize=-1;parsedLineCount=parsedLogLength=0;
             logViewport.Reset();
         }
         Navigate("日志");
@@ -103,10 +110,20 @@ public partial class MainWindow {
         diff("代理",SavedValue("configProxy"),ProxyDisplay(),value=>value);
         diff(ParentModelLabel,SavedValue("configModel"),Convert.ToString(parentModel.SelectedItem),ModelLabels.Display);
         diff("思考强度",SavedValue("configEffort"),Convert.ToString(parentEffort.SelectedItem),EffortLabels.Display);
-        if(folderManagement.IsChecked==true)diff("无项目任务目录",SavedValue("configWorkspace"),Convert.ToString(drive.SelectedItem)+@":\Codex\Conversations",value=>value);
-        parent.Children.Add(T(changed.Count==0?"模型、强度与代理等本页对比项未发现变化；其他所选功能执行时检查。":"待应用设置（尚未写入）\n"+String.Join("\n",changed),12,MutedBrush));
+        if(folderManagement.IsChecked==true&&drive.SelectedItem!=null)diff("无项目任务目录",SavedValue("configWorkspace"),Convert.ToString(drive.SelectedItem)+@":\Codex\Conversations",value=>value);
+        if(officialCliAutoUpdateEnabled.HasValue)
+            diff(OfficialCliAutoUpdate.Label,officialCliAutoUpdateEnabled.Value?"已启用":"已停用",officialCliAutoUpdate.IsChecked==true?"已启用":"已停用",value=>value);
+        if(changed.Count==0){
+            parent.Children.Add(T("已对比的设置没有变化，其他所选功能将在执行时检查。",12,MutedBrush));
+            return;
+        }
+        var diffPanel=new StackPanel();
+        diffPanel.Children.Add(T("待应用设置（尚未写入）",12,Accent));
+        var lines=T(String.Join("\n",changed),12,TextBrush);
+        lines.LineHeight=20;lines.Margin=new Thickness(0);diffPanel.Children.Add(lines);
+        parent.Children.Add(new Border{Child=diffPanel,Background=MorandiTheme.Input,Padding=new Thickness(14,10,14,8),CornerRadius=new CornerRadius(8),Margin=new Thickness(0,2,0,10)});
     }
-    void AddChangeSummary(StackPanel panel){AddDraftSummary(panel);panel.Children.Add(T("工具会跳过相同的设置，修改前先备份。如果需要关闭 Codex，会先询问你。关闭会中断正在进行的对话。",12,MutedBrush));}
+    void AddChangeSummary(StackPanel panel){AddDraftSummary(panel);panel.Children.Add(T("修改前会先备份。需要关闭 Codex 时会先征求同意，关闭会中断正在进行的对话。",12,MutedBrush));}
     void LimitDialog(Window dialog){var area=AvailableDialogArea();dialog.Width=Math.Min(dialog.Width,Math.Max(280,area.Width-24));dialog.MaxHeight=Math.Max(200,area.Height-24);dialog.UseLayoutRounding=true;dialog.SnapsToDevicePixels=true;}
     internal Func<Rect> DialogArea;
     Rect AvailableDialogArea(){

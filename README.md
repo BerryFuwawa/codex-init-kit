@@ -4,7 +4,7 @@ Codex Init Kit 是一个 Windows 中文桌面工具，用向导配置 OpenAI Cod
 
 **[下载 CodexInitKit.exe](https://github.com/BerryFuwawa/codex-init-kit/releases/latest/download/CodexInitKit.exe)** · [Windows 使用手册](docs/Desktop.md) · [版本与更新记录](https://github.com/BerryFuwawa/codex-init-kit/releases)
 
-Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.10 更新说明](docs/Release-2.4.10.md)
+Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.5.0 更新说明](docs/Release-2.5.0.md)
 
 ![Codex Init Kit 中文界面与功能总览](assets/readme-banner.png)
 
@@ -38,7 +38,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.10 更新�
 - 「子代理多线程」首次使用时默认关闭。在「功能选择」开启后，默认由 Codex 自动分工、选择模型和思考强度，也可手动指定。「最大并发数」默认为 **6**，可修改并保存。
 - 点击「恢复默认模型设置」，可恢复父模型 GPT 6.2 Sol／中、子代理自动指派和并发上限 6。若本机列表缺少默认模型，会选择首个可用型号。确认并执行初始化后保存。[模型与档位说明](docs/Settings.md#模型)
 
-![模型设置中的 GPT 6.3 Astra 和持续（Persistent）思考强度](assets/screenshots/v2.4.8/models.png)
+![默认模型与子模型设置](assets/screenshots/v2.5.0/models.png)
 
 ## 按需添加浏览器工具
 
@@ -47,7 +47,7 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.10 更新�
 
 两项都可以在「初始化 → 功能选择」中单独勾选。已安装的工具会自动识别，支持单独卸载。[浏览器工具说明](docs/Settings.md#浏览器工具)
 
-![初始化中的工作习惯、开发习惯与修复选项](assets/screenshots/v2.4.1/features.png)
+![初始化功能选择](assets/screenshots/v2.5.0/features.png)
 
 ## 备份与回滚
 
@@ -55,28 +55,28 @@ Windows x64 · .NET Framework 4.8 · Windows PowerShell 5.1 · [v2.4.10 更新�
 
 ## 界面预览
 
-![保存代理和检查模型线路](assets/screenshots/v2.4.1/connection.png)
+![代理配置与远控转发](assets/screenshots/v2.5.0/connection.png)
 
 <details>
 <summary>查看其他界面</summary>
 
-![概览与常用操作](assets/screenshots/v2.4.1/overview.png)
+![概览与常用操作](assets/screenshots/v2.5.0/overview.png)
 
-![选择工作盘](assets/screenshots/v2.4.1/workspace.png)
+![工作盘选择](assets/screenshots/v2.5.0/workspace.png)
 
-![初始化步骤和结果](assets/screenshots/v2.4.1/progress.png)
+![初始化进度](assets/screenshots/v2.5.0/progress.png)
 
-![读取配置时的进度百分比](assets/screenshots/v2.4.1/reading.png)
+![备份与回滚](assets/screenshots/v2.5.0/backup.png)
 
-![浏览器组件检查与网页读取验收](assets/screenshots/v2.4.1/browser.png)
+![浏览器组件检查](assets/screenshots/v2.5.0/browser.png)
 
-![为 Playwright 选择浏览器和验证连接](assets/screenshots/v2.4.3/playwright-browser-setup.png)
+![Playwright 浏览器设置与连接验证](assets/screenshots/v2.5.0/playwright-browser-setup.png)
 
-![检查 CLI 和维护组件](assets/screenshots/v2.4.1/cli.png)
+![CLI 管理](assets/screenshots/v2.5.0/cli.png)
 
-![更新与 GitHub 镜像设置](assets/screenshots/v2.4.1/updates.png)
+![更新与下载](assets/screenshots/v2.5.0/updates.png)
 
-![日志历史与清除日志](assets/screenshots/v2.4.2/logs.png)
+![日志与清除日志入口](assets/screenshots/v2.5.0/logs.png)
 
 </details>
 
