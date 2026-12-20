@@ -42,7 +42,30 @@ internal static class ManagedToml {
         }
         return doc;
     }
-    internal static string SavedValue(string text,params string[] path){try{var entry=Read(text).Entries.FirstOrDefault(x=>x.Path.SequenceEqual(path));if(entry==null)return "未设置";var value=entry.Value.Trim();var m=Regex.Match(value,@"^(?:""(?<v>(?:\\.|[^""\\])*)""|'(?<v>[^']*)')\s*(?:#.*)?$");if(!m.Success)return "未能识别";return value.StartsWith("\"")?NativeData.Json.Deserialize<string>("\""+m.Groups["v"].Value+"\""):m.Groups["v"].Value;}catch(InvalidDataException){return "未能识别";}}
+    internal static string SavedValue(string text,params string[] path){
+        try{return SavedValue(Read(text),path);}
+        catch(InvalidDataException){return "未能识别";}
+    }
+    internal static Dictionary<string,object> Overview(string text,string proxy){
+        Document doc;
+        try{doc=Read(text);}
+        catch(InvalidDataException){doc=null;}
+        return new Dictionary<string,object>{
+            {"configModel",SavedValue(doc,"model")},
+            {"configEffort",SavedValue(doc,"model_reasoning_effort")},
+            {"configWorkspace",SavedValue(doc,"desktop","projectlessWorkspaceRoot")},
+            {"configProxy",proxy}
+        };
+    }
+    static string SavedValue(Document doc,params string[] path){
+        if(doc==null)return "未能识别";
+        var entry=doc.Entries.FirstOrDefault(x=>x.Path.SequenceEqual(path));
+        if(entry==null)return "未设置";
+        var value=entry.Value.Trim();
+        var m=Regex.Match(value,@"^(?:""(?<v>(?:\\.|[^""\\])*)""|'(?<v>[^']*)')\s*(?:#.*)?$");
+        if(!m.Success)return "未能识别";
+        return value.StartsWith("\"")?NativeData.Json.Deserialize<string>("\""+m.Groups["v"].Value+"\""):m.Groups["v"].Value;
+    }
     static string Comparable(string value){var b=new StringBuilder();char quote='\0';bool escape=false;foreach(char c in value){if(quote!='\0'){b.Append(c);if(escape)escape=false;else if(c=='\\'&&quote=='"')escape=true;else if(c==quote)quote='\0';}else if(c=='#')break;else if(c=='"'||c=='\''){quote=c;b.Append(c);}else if(!Char.IsWhiteSpace(c))b.Append(c);}return b.ToString();}
     static int InlineMember(string value,int start,params string[] path){
         while(start>=0&&start<value.Length&&Char.IsWhiteSpace(value[start]))start++;

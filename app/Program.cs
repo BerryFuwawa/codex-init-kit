@@ -66,11 +66,12 @@ public static class Program {
         bool browserToolsPreview=args.Length==1&&args[0]=="--preview-browser-tools";
         bool initializationPreview=args.Length==1&&args[0]=="--preview-initialization";
         if(args.Length>0 && args[0]!="--preview"&&!browserToolsPreview&&!initializationPreview)return 64;
+        var startup=args.Length==0?System.Threading.Tasks.Task.Run(()=>StartupSettings.Load()):null;
         if(args.Length==0)Core.CleanupCompletedUpdates(Core.Exe);
         var app=new Application();
         app.DispatcherUnhandledException+=(s,e)=>{var message=DesktopLocalization.ExceptionText(e.Exception);try{var path=Path.Combine(Core.Logs,"ui-"+Guid.NewGuid().ToString("N")+".log");File.WriteAllText(path,e.Exception.ToString(),new UTF8Encoding(false));DesktopLocalization.SaveChineseLog(path,message);}catch{}MessageBox.Show(message,"Codex Init Kit",MessageBoxButton.OK,MessageBoxImage.Error); e.Handled=true;};
         var window=new MainWindow(browserToolsPreview||initializationPreview||args.Contains("--preview"),initializationPreview,
-            initializationPreview?@"HKEY_CURRENT_USER\Software\CodexInitKit\WizardPreview":null);
+            initializationPreview?@"HKEY_CURRENT_USER\Software\CodexInitKit\WizardPreview":null,startup);
         if(browserToolsPreview)window.OpenBrowserToolsPreview();
         return app.Run(window);
     }

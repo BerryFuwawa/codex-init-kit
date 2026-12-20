@@ -27,7 +27,14 @@ public partial class MainWindow {
             b.Visibility=alreadyStandalone||!cliDetectionComplete?Visibility.Collapsed:Visibility.Visible;
             b.IsEnabled=!locked;
             continue;
-        }var label=Convert.ToString(b.Content);if(label==UninstallRelayLabel){b.IsEnabled=!busy && relayStatus.CanRemove;continue;}bool operation=BusyActionPrefixes.Any(x=>label.StartsWith(x,StringComparison.Ordinal));if(operation){b.IsEnabled=!busy;b.ToolTip=busy?"当前操作正在执行，请等待结果后再操作。":null;}}
+        }
+        var label=Convert.ToString(b.Content);
+        if(label==UninstallRelayLabel){b.IsEnabled=!busy&&!startupPending&&relayStatus.CanRemove;continue;}
+        if(label=="查看变更"||label=="刷新状态"||BusyActionPrefixes.Any(x=>label.StartsWith(x,StringComparison.Ordinal))){
+            b.IsEnabled=!busy&&!startupPending;
+            b.ToolTip=startupPending?"正在检查本机环境，完成后即可继续。":busy?"当前操作正在执行，请等待结果后再操作。":null;
+        }
+        }
         UpdateRollbackActions();
     }
     void ApplyCompactLayout(){var root=Content as FrameworkElement;bool compact=root!=null&&root.ActualHeight>0&&root.ActualHeight<500;subtitle.Visibility=compact?Visibility.Collapsed:Visibility.Visible;heading.FontSize=compact?20:24;if(page=="初始化"&&wizard==0&&pageNavigation.Children.Count>0)pageNavigation.Children[0].Visibility=compact?Visibility.Collapsed:Visibility.Visible;}

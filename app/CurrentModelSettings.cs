@@ -14,7 +14,7 @@ public sealed class CurrentModelSettings {
     public static string CodexHome() {
         return Native.NativePaths.CodexHome();
     }
-    static string ReadOptional(string path) {
+    internal static string ReadOptional(string path) {
         try{return File.ReadAllText(path,Encoding.UTF8);}
         catch(FileNotFoundException){return "";}
         catch(DirectoryNotFoundException){return "";}
@@ -36,7 +36,9 @@ public sealed class CurrentModelSettings {
     }
     static string Get(Dictionary<string,string> values,string key,string fallback){string value;return values.TryGetValue(key,out value)?value:fallback;}
     public static CurrentModelSettings Load(string home) {
-        var configText=ReadOptional(Path.Combine(home,"config.toml"));
+        return Load(home,ReadOptional(Path.Combine(home,"config.toml")));
+    }
+    internal static CurrentModelSettings Load(string home,string configText) {
         var config=Values(configText,true);
         var agents=ReadOptional(Path.Combine(home,"AGENTS.md"));
         var block=Regex.Match(agents,@"(?ms)^[ \t]*BEGIN CODEX LUNA PROMPT V[^\r\n]*\r?\n.*?^[ \t]*END CODEX LUNA PROMPT V[^\r\n]*\r?$");

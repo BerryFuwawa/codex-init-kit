@@ -87,14 +87,32 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
     Dictionary<string,object> priorMode=new Dictionary<string,object>();
     public void CaptureSelection(){priorMode.Clear();var state=State();foreach(var key in new[]{"ActiveMode","ActiveCliPath","LastModeReason"})if(state.ContainsKey(key))priorMode[key]=state[key];}
     public void RestoreSelection(){changes.RemoveAll(x=>x.id=="cli");if(!File.Exists(StateFile))return;var state=State();foreach(var key in new[]{"ActiveMode","ActiveCliPath","LastModeReason"}){if(priorMode.ContainsKey(key))state[key]=priorMode[key];else state.Remove(key);}NativeData.Write(StateFile,NativeData.Json.Serialize(state));}
-    bool safe=true;public bool DesktopSafe{get{if(!safe)return false;try{Health(services.Desktop.Discover());return true;}catch(Exception ex){safe=false;log("桌面组件状态未就绪："+ex.Message);return false;}}}
+    bool safe=true;
+    public bool DesktopSafe { get { return CheckDesktop(()=>services.Desktop.Discover()); } }
+    internal bool CheckDesktop(Func<OfficialDesktop> discover){
+        if(!safe)return false;
+        try{Health(discover());return true;}
+        catch(Exception ex){safe=false;log("桌面组件状态未就绪："+ex.Message);return false;}
+    }
     internal string Standalone{get{return Path.Combine(paths.Home,"packages","standalone");}}
     internal string Current{get{return Path.Combine(Standalone,"current");}}
     internal string GuardRoot{get{return Path.Combine(paths.Documents,"Codex启动保护管理器");}}
     internal string StateFile{get{return Path.Combine(GuardRoot,"State","guard-state.json");}}
     internal NativeDesktopComponents(NativePaths p,NativeServices s,Dictionary<string,object> options,int proxyPort,Action<string> emit){paths=p;services=s;settings=options;port=proxyPort;log=emit;}
     string Persisted(string name){var user=services.Registry.Get(name);return user.Exists&&!String.IsNullOrWhiteSpace(Convert.ToString(user.Value))?Convert.ToString(user.Value):Convert.ToString(services.Registry.GetMachine(name).Value);}
-    public string DetectCli(){if(!String.IsNullOrWhiteSpace(Persisted("CODEX_CODE_MODE_HOST_PATH")))return "unknown";var cli=Persisted("CODEX_CLI_PATH");if(String.IsNullOrWhiteSpace(cli))return "desktop-native";if(!File.Exists(cli))return "unknown";var app=services.Desktop.Discover();if(NativeData.Inside(cli,app.Install))return "desktop-native";var relative=Path.GetFullPath(cli).Substring(Math.Min(Path.GetFullPath(cli).Length,Path.GetFullPath(Standalone).TrimEnd('\\').Length+1));return NativeData.Inside(cli,Standalone)&&Regex.IsMatch(relative,@"^(?:current|releases\\[^\\]+)\\bin\\codex\.exe$",RegexOptions.IgnoreCase)?"official-standalone":"unknown";}
+    public string DetectCli(){return DetectCli(()=>services.Desktop.Discover());}
+    internal string DetectCli(Func<OfficialDesktop> discover){
+        if(!String.IsNullOrWhiteSpace(Persisted("CODEX_CODE_MODE_HOST_PATH")))return "unknown";
+        var cli=Persisted("CODEX_CLI_PATH");
+        if(String.IsNullOrWhiteSpace(cli))return "desktop-native";
+        if(!File.Exists(cli))return "unknown";
+        var app=discover();
+        if(app==null)return "unknown";
+        if(NativeData.Inside(cli,app.Install))return "desktop-native";
+        if(!NativeData.Inside(cli,Standalone))return "unknown";
+        var relative=Path.GetFullPath(cli).Substring(Path.GetFullPath(Standalone).TrimEnd('\\').Length+1);
+        return Regex.IsMatch(relative,@"^(?:current|releases\\[^\\]+)\\bin\\codex\.exe$",RegexOptions.IgnoreCase)?"official-standalone":"unknown";
+    }
     void Stopped(){if(services.Processes.List(paths,services.Desktop.Discover()).Count>0)throw new InvalidOperationException("应用仍在运行或已重新启动，请保存工作并退出后重试。");}
     internal string NativeCli(OfficialDesktop app){Health(app);var root=Path.Combine(app.Install,"app","resources");foreach(var name in new[]{"codex.exe","codex-code-mode-host.exe","codex-command-runner.exe","codex-windows-sandbox-setup.exe"}){var path=Path.Combine(root,name);if(!File.Exists(path))throw new FileNotFoundException("桌面原生 CLI 组件缺失。",path);Signature(path);}return Path.Combine(root,"codex.exe");}
     NativeCommandResult Command(string file,string[] args,int timeout){var result=services.Commands.Run(file,args,null,timeout);if(!String.IsNullOrWhiteSpace(result.Output))log(result.Output.Trim());if(!String.IsNullOrWhiteSpace(result.Error))log(result.Error.Trim());return result;}
@@ -279,7 +297,7 @@ internal sealed class NativeDesktopComponents:IDesktopInitializationSteps {
     }
     static bool ValidRelease(string text){try{var d=NativeData.Json.Deserialize<Dictionary<string,object>>(text);return Regex.IsMatch(Core.Value(d,"tag_name",""),@"^rust-v\d+\.\d+\.\d+(?:-alpha(?:\.\d+){0,2}|-beta(?:\.\d+)?)?$")&&d.ContainsKey("assets")&&d["assets"] is IEnumerable;}catch{return false;}}
     internal static void ValidateArchive(string listing){foreach(var entry in (listing??"").Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries)){var name=entry.Replace('\\','/');if(name.StartsWith("/")||name.Contains(":")||name.Split('/').Any(x=>x==".."))throw new InvalidDataException("软件包包含不支持的路径，未解压。");}}
-    internal bool ProtectionInstalled{get{try{return File.Exists(StateFile)&&Convert.ToBoolean(State().ContainsKey("Installed")?State()["Installed"]:false);}catch{return false;}}}
+    internal bool ProtectionInstalled{get{try{object installed;return File.Exists(StateFile)&&State().TryGetValue("Installed",out installed)&&Convert.ToBoolean(installed);}catch{return false;}}}
     Dictionary<string,object> State(){return File.Exists(StateFile)?NativeData.Json.Deserialize<Dictionary<string,object>>(NativeData.Read(StateFile)):new Dictionary<string,object>();}
     internal void ModeState(string mode,string cli){if(!File.Exists(StateFile))return;var state=State();state["ActiveMode"]=mode;state["ActiveCliPath"]=cli;state["LastModeReason"]="已核对保存的 CLI 路径；当前运行实例未核验";NativeData.Write(StateFile,NativeData.Json.Serialize(state));}
     public void SelectCli(string mode){

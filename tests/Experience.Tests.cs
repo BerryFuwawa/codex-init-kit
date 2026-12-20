@@ -7,6 +7,39 @@ internal static partial class NativeDesktopTests {
     static object UiCall(MainWindow w,string n,params object[] values){return typeof(MainWindow).GetMethod(n,UiPrivate).Invoke(w,values);}
     static MainWindow TestWindow(){if(Application.Current==null)new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};return new MainWindow(true);}
     static void ExperienceChecks(){
+        Check("概览只查询一次桌面包，备份检查按需执行",()=>{
+            var f=new Fixture();
+            NativeData.Write(f.OriginalCli,"fixture");
+            var desktop=(DesktopFake)f.Services.Desktop;
+            var snapshot=ManagedToml.Overview("model = 'fast-model'\nmodel_reasoning_effort = 'high'\n[desktop]\nprojectlessWorkspaceRoot='E:\\Tasks'","http://127.0.0.1:3067");
+            var steps=new List<int>();
+            var quick=NativeDesktopState.Status(f.P,f.Services,f.Component(),(i,t)=>steps.Add(i),false,snapshot);
+            Assert(desktop.Lookups==1&&steps.SequenceEqual(new[]{0,1,2,3}),"repeated discovery or backup scan");
+            Assert(!quick.ContainsKey("rollbackEntries")&&!quick.ContainsKey("rollbackDeleteId"),"overview exposed unverified rollback actions");
+            Assert((string)quick["runtimeMode"]=="OfficialStandalone"&&(string)quick["configModel"]=="fast-model"&&(string)quick["configEffort"]=="high"&&(string)quick["configWorkspace"]==@"E:\Tasks","saved configuration lost");
+            var full=NativeDesktopState.Status(f.P,f.Services,f.Component());
+            Assert(desktop.Lookups==2&&full.ContainsKey("rollbackEntries")&&full.ContainsKey("rollbackDeleteId"),"full refresh lost backup metadata");
+            NativeDesktopWorkflow.Preflight(f.P,f.Services);
+            Assert(desktop.Lookups>2,"preflight reused an old discovery");
+        });
+        Check("后台检测期间可编辑，检测完成保留手动选择",()=>{
+            var w=TestWindow();
+            try{
+                UiSet(w,"startupPending",true);
+                UiSet(w,"configurationTab",2);
+                UiCall(w,"Navigate","初始化");
+                var review=InitializationFlowTests.Descendants<Button>((DependencyObject)w.Content).Single(b=>Convert.ToString(b.Content)=="查看变更");
+                Assert(!review.IsEnabled&&((ComboBox)UiGet(w,"parentModel")).IsEnabled,"review or edit availability");
+                var choice=(RadioButton)UiGet(w,"cliStandalone");
+                choice.IsChecked=true;
+                UiSet(w,"officialCliAutoUpdateEdited",true);
+                var update=(CheckBox)UiGet(w,"officialCliAutoUpdate");update.IsChecked=false;
+                UiCall(w,"ApplyStatus",new Dictionary<string,object>{{"runtimeMode","DesktopNative"},{"officialCliAutoUpdatePreference",true}});
+                UiSet(w,"startupPending",false);
+                UiCall(w,"UpdateBusyControls");
+                Assert(review.IsEnabled&&choice.IsChecked==true&&update.IsChecked==false,"background scan replaced a user choice");
+            }finally{w.Close();}
+        });
         Check("跨窗口继承远控选择及卸载状态",()=>{
             var folder=Path.Combine(root,"relay-preferences");
             var state=new RelayStatus();
@@ -68,7 +101,7 @@ internal static partial class NativeDesktopTests {
             Assert(!RelayPreference.Load(other,false),"Legacy uninstall was not inherited");
         });
         Check("完整代理地址继承与不支持地址保留",()=>{var folder=Path.Combine(root,"proxy-address");Directory.CreateDirectory(folder);var env=Path.Combine(folder,".env");foreach(var addr in new[]{"http://192.168.9.8:3067","http://[::1]:7897","http://127.0.0.1:54321"}){System.IO.File.WriteAllText(env,"HTTPS_PROXY='"+addr+"' # proxy\n");var saved=ProxyPortSettings.LoadAddress(folder);var expected=new Uri(addr);Assert(saved.Configured&&saved.Port==expected.Port&&System.Net.IPAddress.Parse(saved.Host).Equals(System.Net.IPAddress.Parse(expected.Host.Trim('[',']'))),"proxy address lost");}foreach(var addr in new[]{"https://127.0.0.1:3067","http://name:pass@127.0.0.1:3067","http://proxy.example:3067"}){var original="HTTP_PROXY="+addr+"\n";System.IO.File.WriteAllText(env,original);bool rejected=false;try{ProxyPortSettings.LoadAddress(folder);}catch(InvalidDataException){rejected=true;}Assert(rejected&&System.IO.File.ReadAllText(env)==original,"unsupported proxy changed");}});
-        Check("启动窗口同时继承IP与端口",()=>{var before=Environment.GetEnvironmentVariable("CODEX_HOME");var home=Path.Combine(root,"proxy-window");Directory.CreateDirectory(home);System.IO.File.WriteAllText(Path.Combine(home,".env"),"HTTP_PROXY=http://192.168.9.8:3067\n");var w=TestWindow();try{Environment.SetEnvironmentVariable("CODEX_HOME",home);UiCall(w,"LoadCurrentProxyPort");Assert((string)UiCall(w,"ProxySummary")=="http://192.168.9.8:3067","startup address changed");}finally{Environment.SetEnvironmentVariable("CODEX_HOME",before);w.Close();}});
+        Check("启动窗口同时继承IP与端口",()=>{var before=Environment.GetEnvironmentVariable("CODEX_HOME");var home=Path.Combine(root,"proxy-window");Directory.CreateDirectory(home);System.IO.File.WriteAllText(Path.Combine(home,".env"),"HTTP_PROXY=http://192.168.9.8:3067\n");var w=TestWindow();try{Environment.SetEnvironmentVariable("CODEX_HOME",home);UiCall(w,"SetProxyPort",ProxyPortSettings.LoadAddress(CurrentModelSettings.CodexHome()),"");Assert((string)UiCall(w,"ProxySummary")=="http://192.168.9.8:3067","startup address changed");}finally{Environment.SetEnvironmentVariable("CODEX_HOME",before);w.Close();}});
         Check("网络配置页与确认页使用同一远控转发选择",()=>{
             var w=TestWindow();
             try{
@@ -96,7 +129,7 @@ internal static partial class NativeDesktopTests {
             }finally{w.Close();}
         });
         Check("预检与执行使用同一设置快照",()=>{var w=TestWindow();try{((ComboBox)UiGet(w,"proxyPortPreset")).SelectedIndex=2;((TextBox)UiGet(w,"proxyHost")).Text="192.168.9.8";((CheckBox)UiGet(w,"guard")).IsChecked=false;var promise=new TaskCompletionSource<Dictionary<string,object>>();w.InitializationPreflight=()=>promise.Task;bool captured=false;w.StartOperation=(op,id,disk,port,protect,options)=>{captured=true;Assert(port==3067&&!protect&&Core.Value(options,"proxyHost","")=="192.168.9.8","confirmed snapshot mixed");throw new Win32Exception(1223);};var task=(Task)UiCall(w,"BeginInitialization");Assert(!((TextBox)UiGet(w,"port")).IsEnabled&&!((CheckBox)UiGet(w,"guard")).IsEnabled,"running settings still editable");UiCall(w,"Navigate","连接与修复");((ComboBox)UiGet(w,"proxyPortPreset")).SelectedIndex=0;((TextBox)UiGet(w,"proxyHost")).Text="192.168.9.9";((CheckBox)UiGet(w,"guard")).IsChecked=true;promise.SetResult(new Dictionary<string,object>{{"processes",new object[0]}});task.GetAwaiter().GetResult();Assert(captured&&!(bool)UiGet(w,"busy")&&((CheckBox)UiGet(w,"guard")).IsEnabled,"snapshot cancellation state");}finally{UiSet(w,"busy",false);w.Close();}});
-        Check("离线维护不校验无关代理输入",()=>{var w=TestWindow();try{((ComboBox)UiGet(w,"proxyPortPreset")).SelectedIndex=8;((TextBox)UiGet(w,"port")).Text="";((TextBox)UiGet(w,"githubCustomMirror")).Text="invalid mirror";int calls=0;w.StartOperation=(op,id,disk,port,protect,opts)=>{Assert(port==0,"offline port");calls++;throw new Win32Exception(1223);};foreach(var op in new[]{"status","rollback-selected","rollback-delete-all","cua-check","config-check"})((Task)UiCall(w,"Run",op,"隔离维护",false,new Dictionary<string,object>{{"rollbackId","fixture"}},null)).GetAwaiter().GetResult();Assert(calls==5,"offline operation blocked by draft proxy");}finally{w.Close();}});
+        Check("离线维护不校验无关代理输入",()=>{var w=TestWindow();try{((ComboBox)UiGet(w,"proxyPortPreset")).SelectedIndex=8;((TextBox)UiGet(w,"port")).Text="";((TextBox)UiGet(w,"githubCustomMirror")).Text="invalid mirror";int calls=0;w.StartOverviewRead=path=>{calls++;throw new Win32Exception(1223);};w.StartOperation=(op,id,disk,port,protect,opts)=>{Assert(port==0,"offline port");calls++;throw new Win32Exception(1223);};foreach(var op in new[]{"status","rollback-selected","rollback-delete-all","cua-check","config-check"})((Task)UiCall(w,"Run",op,"隔离维护",false,new Dictionary<string,object>{{"rollbackId","fixture"}},null)).GetAwaiter().GetResult();Assert(calls==5,"offline operation blocked by draft proxy");}finally{w.Close();}});
         Check("概览区分已保存值与待应用标签",()=>{
             var w=TestWindow();
             try{

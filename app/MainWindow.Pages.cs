@@ -41,7 +41,7 @@ public partial class MainWindow {
             section.Children.Add(header);
             var children=new StackPanel{Margin=new Thickness(0)};
             foreach(var item in group.Skip(1)){
-                var name=item;var button=Button(name,async()=>{Navigate(name);if((name=="CLI 管理"||name=="备份与回滚")&&!preview&&!busy&&!readingStatus)await RefreshStatusQuietly();},false);
+                var name=item;var button=Button(name,async()=>{Navigate(name);if(name=="CLI 管理"&&!startupPending&&!preview&&!busy&&!readingStatus)await RefreshStatusQuietly();},false);
                 button.Style=(Style)Resources["KitNavigation"];button.FontSize=13;button.HorizontalAlignment=HorizontalAlignment.Stretch;button.HorizontalContentAlignment=HorizontalAlignment.Left;button.Padding=new Thickness(11,9,5,9);button.Margin=new Thickness(0,1,0,1);button.BorderThickness=new Thickness(0);button.BorderBrush=Brushes.Transparent;
                 children.Children.Add(button);navigation.Add(button);navigationSections[name]=caption;
             }
@@ -159,7 +159,7 @@ public partial class MainWindow {
 
         var current=Card("当前环境","");
         var headingRow=(DockPanel)current.Children[0];
-        var caption=T(preview?"预览数据":status==null?"正在读取…":"已保存的配置",11,MutedBrush);
+        var caption=T(preview?"预览数据":startupPending&&!cliDetectionComplete?"正在检查…":status==null?"未能读取":"已保存的配置",11,MutedBrush);
         caption.Margin=new Thickness(8,0,0,0);caption.VerticalAlignment=VerticalAlignment.Center;
         caption.ToolTip="这里显示已保存的设置。要检查实际运行状态，请打开「连接与修复」。";
         DockPanel.SetDock(caption,Dock.Right);headingRow.Children.Insert(0,caption);
@@ -171,14 +171,14 @@ public partial class MainWindow {
         var model=SavedValue("configModel");var level=SavedValue("configEffort");
         string modelText=ModelLabels.Display(model);
         if(!String.IsNullOrWhiteSpace(level)&&level!="未设置"&&level!="正在读取…")modelText+=" · "+EffortLabels.Display(level);
-        AddOverviewField(data,0,0,"CLI 管理","已保存 CLI",status==null?"正在读取…":RuntimeMode(mode));
+        AddOverviewField(data,0,0,"CLI 管理","已保存 CLI",startupPending&&!cliDetectionComplete?"正在读取…":RuntimeMode(mode));
         AddOverviewField(data,0,1,"模型设置","已保存模型",modelText);
         AddOverviewField(data,1,0,"工作区与目录","无项目任务目录",SavedValue("configWorkspace"));
         AddOverviewField(data,1,1,"网络与转发","已保存代理",SavedValue("configProxy"));
         current.Children.Add(data);
         var location=new DockPanel{Margin=new Thickness(2,2,0,3)};
         var pathLabel=T("保存的 CLI 路径",12,MutedBrush);pathLabel.Margin=new Thickness(0,0,15,4);location.Children.Add(pathLabel);
-        var pathText=T(path.Length>0?path:mode=="DesktopNative"?"由桌面应用自动选择":status==null?"正在读取…":"未检测",12,TextBrush);
+        var pathText=T(path.Length>0?path:mode=="DesktopNative"?"由桌面应用自动选择":startupPending&&!cliDetectionComplete?"正在读取…":"未检测",12,TextBrush);
         pathText.Margin=new Thickness(0,0,0,4);location.Children.Add(pathText);
         current.Children.Add(location);
         var draft=new StackPanel();AddDraftSummary(draft);
@@ -443,16 +443,6 @@ public partial class MainWindow {
         percent.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Value"){Source=bar,StringFormat="{0:0}%"});
         DockPanel.SetDock(percent,Dock.Right);row.Children.Add(percent);row.Children.Add(bar);
         return row;
-    }
-    Window CreateReadDialog(){
-        var dialog=CreateWaitDialog("读取中请等待","正在读取当前配置和组件状态。");
-        var panel=(StackPanel)((Border)dialog.Content).Child;
-        var note=(TextBlock)panel.Children[1];
-        note.SetBinding(TextBlock.TextProperty,new System.Windows.Data.Binding("Text"){Source=banner});
-        var bar=new ProgressBar{Maximum=100,Height=7,Style=(Style)Resources["KitProgress"]};
-        bar.SetBinding(ProgressBar.ValueProperty,new System.Windows.Data.Binding("Value"){Source=progress,Mode=System.Windows.Data.BindingMode.OneWay});
-        panel.Children.Add(Meter(bar));
-        return dialog;
     }
     Window CreatePreflightDialog(){
         return CreateWaitDialog("正在准备初始化","正在检查 Codex 是否运行，以及本次选择的设置。检查完成后会自动继续。");

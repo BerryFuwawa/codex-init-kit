@@ -72,6 +72,12 @@ public partial class MainWindow : Window {
     string detectedCliMode="";
     int wizard;
     internal Func<string,string,string,int,bool,Dictionary<string,object>,Process> StartOperation=Core.StartWorker;
+    internal Func<string,Task<int>> StartOverviewRead=path=>Task.Run(()=>{
+        using(var writer=new StreamWriter(path,false,new UTF8Encoding(false))){
+            writer.AutoFlush=true;
+            return NativeDesktopWorker.Run("status",Environment.SystemDirectory.Substring(0,1),0,false,null,writer.WriteLine,false);
+        }
+    });
     internal Func<string,string> OperationLogPath=id=>Path.Combine(Core.Logs,id+".log");
     internal Action<Window> PresentInitializationDialog;
     internal Action LaunchCodexDesktop=Native.WindowsNativeDesktop.Activate;
@@ -173,21 +179,29 @@ public partial class MainWindow : Window {
         var view=(FrameworkElement)Content;view.Measure(new Size(width,height));view.Arrange(new Rect(0,0,width,height));view.UpdateLayout();PumpLogLayout();
         var bitmap=new RenderTargetBitmap((int)(width*dpi/96),(int)(height*dpi/96),dpi,dpi,PixelFormats.Pbgra32);bitmap.Render(view);File.WriteAllText(Path.Combine(directory,name+".layout.json"),Core.Json.Serialize(new {width=view.ActualWidth,height=view.ActualHeight,desiredWidth=view.DesiredSize.Width,desiredHeight=view.DesiredSize.Height,windowWidth=ActualWidth,windowHeight=ActualHeight,contentWidth=content.ActualWidth,contentHeight=content.ActualHeight}));var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(Path.Combine(directory,name+".png")))encoder.Save(file);
     }
-    public MainWindow(bool isPreview,bool wizardPreview=false,string previewPreferences=null) {
+    public MainWindow(bool isPreview,bool wizardPreview=false,string previewPreferences=null)
+        :this(isPreview,wizardPreview,previewPreferences,null) {}
+    internal MainWindow(bool isPreview,bool wizardPreview,string previewPreferences,Task<StartupSettings> startup) {
         logViewport=new LogViewport(log);
         initializationDesignPreview=isPreview&&wizardPreview;
         initializationPreviewPreferences=initializationDesignPreview?previewPreferences:null;
-        preview=isPreview;if(preview)StartOperation=(op,id,disk,proxy,protect,options)=>{throw new InvalidOperationException("设计预览不会执行初始化或维护操作。");};modelCatalog=preview?ModelCatalog.Preset():ModelCatalog.Load(CurrentModelSettings.CodexHome()); Title="Codex Init Kit"; Width=1000; Height=740; MinWidth=800; MinHeight=540; WindowStartupLocation=WindowStartupLocation.CenterScreen;
+        preview=isPreview;
+        if(preview){
+            StartOperation=(op,id,disk,proxy,protect,options)=>{throw new InvalidOperationException("设计预览不会执行初始化或维护操作。");};
+            StartOverviewRead=path=>{throw new InvalidOperationException("设计预览不会读取本机状态。");};
+        }
+        Title="Codex Init Kit"; Width=1000; Height=740; MinWidth=800; MinHeight=540; WindowStartupLocation=WindowStartupLocation.CenterScreen;
         SourceInitialized+=(s,e)=>{MorandiTheme.StyleWindow(this);var area=SystemParameters.WorkArea;MinWidth=Math.Min(800,Math.Max(320,area.Width-24));MinHeight=Math.Min(540,Math.Max(280,area.Height-24));Width=Math.Min(Width,Math.Max(MinWidth,area.Width-24));Height=Math.Min(Height,Math.Max(MinHeight,area.Height-24));};
         Icon=Brand.WindowIcon();UseLayoutRounding=true;SnapsToDevicePixels=true;TextOptions.SetTextFormattingMode(this,TextFormattingMode.Display);
         Background=BackgroundBrush; Foreground=TextBrush; FontFamily=new FontFamily("Microsoft YaHei UI"); FontSize=14;
         using(var styles=System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("UI.Controls.xaml"))Resources.MergedDictionaries.Add((ResourceDictionary)System.Windows.Markup.XamlReader.Load(styles));
         BuildShell();
         log.IsReadOnly=true; log.AcceptsReturn=true; log.TextWrapping=TextWrapping.NoWrap; log.VerticalScrollBarVisibility=ScrollBarVisibility.Auto; log.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto; log.FontFamily=new FontFamily("Consolas"); log.FontSize=12; log.Background=B("#101620"); log.Foreground=TextBrush; log.BorderThickness=new Thickness(0); log.Padding=new Thickness(14); log.Height=350;
-        var availableDrives=DriveInfo.GetDrives().Where(x=>x.DriveType==DriveType.Fixed && x.IsReady).Select(x=>x.Name.Substring(0,1)).ToArray();
-        drive.ItemsSource=availableDrives;
+        var initial=preview?null:startup==null?StartupSettings.Load():startup.GetAwaiter().GetResult();
+        modelCatalog=preview?ModelCatalog.Preset():initial.Catalog;
+        drive.ItemsSource=preview?WorkDrives():initial.Drives;
         if(preview){if(!initializationDesignPreview)drive.SelectedIndex=0;}
-        else drive.SelectedItem=SavedWorkspaceDrive(CurrentModelSettings.CodexHome(),availableDrives);
+        else drive.SelectedItem=initial.Drive;
         drive.Style=(Style)Resources["KitCombo"];drive.FontSize=13;drive.Width=280;drive.HorizontalAlignment=HorizontalAlignment.Left;
         workspaceDriveHint.FontSize=12;workspaceDriveHint.Foreground=MutedBrush;workspaceDriveHint.TextWrapping=TextWrapping.Wrap;
         workspaceDriveHint.Margin=new Thickness(0,4,0,12);
@@ -246,43 +260,53 @@ public partial class MainWindow : Window {
         parentEffort.ItemsSource=ModelCatalog.CommonEfforts;parentEffort.SelectedItem=Core.DefaultParentEffort;childEffort.ItemsSource=ModelCatalog.CommonEfforts;childEffort.SelectedItem="medium";
         parentModel.Text=Core.DefaultParentModel;childModel.Text=AutoAssignLabel;
         foreach(var input in new[]{parentModel,childModel}){input.Style=(Style)Resources["KitCombo"];input.IsEditable=false;input.IsTextSearchEnabled=true;input.FontSize=14;input.ToolTip="可选择当前模型列表中的模型或已配置的自定义模型。";}
-        RefreshModelChoices();
+        if(preview||initial.Models==null)RefreshModelChoices();
         var modelTextProperty=System.ComponentModel.DependencyPropertyDescriptor.FromProperty(ComboBox.TextProperty,typeof(ComboBox));modelTextProperty.AddValueChanged(parentModel,(s,e)=>RefreshEfforts(parentEffort,parentModel.Text,"high"));
         foreach(var choice in new[]{parentModel,childModel})choice.SelectionChanged+=(s,e)=>{if(((ComboBox)s).SelectedItem!=null)UpdateModelInputs();};
         modelCheck.Foreground=MutedBrush;modelCheck.TextWrapping=TextWrapping.Wrap;modelCheck.Margin=new Thickness(0,8,0,12);
         subagents.Checked+=(s,e)=>UpdateModelInputs();subagents.Unchecked+=(s,e)=>UpdateModelInputs();
-        if(!preview)try{ApplyCurrentModelSettings(CurrentModelSettings.Load(CurrentModelSettings.CodexHome()));}catch(Exception ex){modelSettingsError="无法读取当前模型设置："+ex.Message+"。请处理后重新打开工具。";}
-        if(!preview)LoadCurrentProxyPort();
+        if(!preview){
+            if(initial.Models!=null)ApplyCurrentModelSettings(initial.Models);
+            else modelSettingsError="无法读取当前模型设置："+initial.ModelError+"。请处理后重新打开工具。";
+            SetProxyPort(initial.Proxy,initial.ProxyError);
+        }
         foreach(var choice in new[]{drive,proxyPortPreset,parentModel,childModel,parentEffort,childEffort})choice.DropDownOpened+=(s,e)=>{var combo=(ComboBox)s;var popup=combo.Template.FindName("PART_Popup",combo) as System.Windows.Controls.Primitives.Popup;if(popup!=null){popup.PopupAnimation=System.Windows.Controls.Primitives.PopupAnimation.None;var child=popup.Child as FrameworkElement;if(child!=null)Motion.Enter(child,preview,180);}};
         UpdateModelInputs();
         Closing+=(s,e)=>{if(busy){e.Cancel=true; MessageBox.Show(this,"操作正在执行，请等待结果后再关闭窗口。","正在执行",MessageBoxButton.OK,MessageBoxImage.Information);}};
-        Closed+=(s,e)=>CancelModelRefresh();
+        Closed+=(s,e)=>{statusRequest++;CancelModelRefresh();};
+        if(!preview){
+            startupPending=true;
+            if(initial.EnvironmentCheck.Status==TaskStatus.RanToCompletion)
+                ApplyStatus(initial.EnvironmentCheck.Result);
+            else{
+                status=initial.Saved;
+                banner.Text="正在检查本机环境…";
+            }
+        }
         foreach(var choice in new[]{parentModel,childModel,parentEffort,childEffort})choice.DropDownClosed+=(s,e)=>ApplyPendingModels();
         if(initializationDesignPreview){banner.Text="界面预览 · 不会执行初始化";updateStatus.Text="";GoToConfigurationStep(FeaturesStep);}
         else Navigate("概览");
         Loaded+=async(s,e)=>{
             if(preview)return;
+            var read=FinishStartup(initial);
             var updateCheck=CheckUpdates(true);
-            await RunOperation("status","读取当前状态",false,null,null,true);
-            if(receivedStatus&&IsDesktopUpdatePending(status))banner.Text="Codex 正在升级 · 请查看客户端左下角的更新提示";
-            else if(receivedStatus&&Core.Value(status,"desktopFound","")=="True"&&Core.Value(status,"desktopHealthy","")=="False")
-                banner.Text="桌面组件暂不可用 · 请查看 Codex 客户端左下角是否有下载箭头";
+            await read;
+            if(IsLoaded&&status!=null)RefreshModelsInBackground();
             await updateCheck;
         };
     }
     static Brush B(string hex) { return MorandiTheme.Legacy(hex); }
-    void LoadCurrentProxyPort() {
-        try {
-            var saved=ProxyPortSettings.LoadAddress(CurrentModelSettings.CodexHome());
-            proxyHost.Text=saved.Host==Core.DefaultProxyHost?"":saved.Host;
-            var preset=ProxyPortSettings.Presets.FirstOrDefault(item=>item.Port==saved.Port);
-            if(preset==null){customProxyPort=saved.Port.ToString();preset=ProxyPortSettings.Presets.Last();}
-            proxyPortPreset.SelectedItem=preset;
-        } catch(Exception ex) {
+    void SetProxyPort(SavedProxyAddress saved,string error) {
+        if(saved==null){
             proxyPortPreset.SelectedItem=ProxyPortSettings.Presets.Last();
-            proxyPortNotice.Text="无法读取已有代理端口："+DesktopLocalization.ExceptionText(ex)+" 请重新选择或填写端口。";
+            proxyPortNotice.Text="无法读取已有代理端口："+error+" 请重新选择或填写端口。";
             proxyPortNotice.Visibility=Visibility.Visible;
+            return;
         }
+        proxyHost.Text=saved.Host==Core.DefaultProxyHost?"":saved.Host;
+        var preset=ProxyPortSettings.Presets.FirstOrDefault(item=>item.Port==saved.Port);
+        if(preset==null){customProxyPort=saved.Port.ToString();preset=ProxyPortSettings.Presets.Last();}
+        proxyPortPreset.SelectedItem=preset;
     }
     WrapPanel ProxyPortRow(){
         var row=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Stretch,Margin=new Thickness(0,6,0,4)};
@@ -358,10 +382,12 @@ public partial class MainWindow : Window {
     void Row(StackPanel parent,params UIElement[] items) { var row=new WrapPanel(); foreach(var item in items)row.Children.Add(item); parent.Children.Add(row); }
     void Navigate(string name){ShowPage(name,0);}
     void ShowPage(string name,int direction){
+        bool enteringBackups=name=="备份与回滚"&&page!=name;
         RememberReading();pageScroll.StopAnimation();logViewport.Detach();if(githubViewport!=null)githubViewport.Detach();wizardActions.Children.Clear();wizardActions.Visibility=Visibility.Collapsed;workspaceTabSlot=null;featuresContinue=null;workspaceContinue=null;workspaceDrivePlaceholder=null;foreach(var control in new FrameworkElement[]{drive,workspaceDriveHint,port,proxyPortPreset,proxyPortNotice,proxyHost,guard,log,githubMirrors,githubCustomMirror,githubLogView,proxyEnabled,remoteRelay,folderManagement,credentialManagement,credentialManagementHint,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,cliNative,cliStandalone,cliDetectionHint,parentModel,childModel,parentEffort,childEffort,maxConcurrentSubagentsInput,maxConcurrentSubagentsError,modelCheck}) { var parent=control.Parent as Panel; if(parent!=null)parent.Children.Remove(control);else{var holder=control.Parent as ContentControl;if(holder!=null&&holder.Content==control)holder.Content=null;} } if(name=="初始化"&&page!=name&&wizard==0&&configurationTab!=NetworkStep)RefreshRelayChoice();page=name;content.Children.Clear();pageNavigation.Children.Clear();stageProgress=null;heading.Text=name;if(pageHeadingIcon!=null)pageHeadingIcon.Data=UiIcons.For(name,true);foreach(var b in navigation){var active=Convert.ToString(b.Content)==name;b.Background=active?MorandiTheme.Selection:Brushes.Transparent;b.Foreground=active?Accent:MutedBrush;b.BorderBrush=active?MorandiTheme.Accent:Brushes.Transparent;b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;}
         foreach(var section in navigationSections.Values.Distinct())section.Foreground=navigationSections.ContainsKey(name)&&navigationSections[name]==section?Accent:MutedBrush;
         if(name=="概览")Overview();else if(name=="初始化")Wizard();else if(name=="连接与修复")RepairPage();else if(name=="CLI 管理")CliPage();else if(name=="备份与回滚")BackupPage();else if(name=="更新与下载")Updates();else LogsPage();
         if(log.Parent!=null){UpdateLogView();logViewport.Attach();}if(githubLogView.Parent!=null&&githubViewport!=null)githubViewport.Attach();UpdateBusyControls();ApplyCompactLayout();Motion.Enter(content,preview,220,direction);
+        if(enteringBackups&&!preview&&!busy&&!readingStatus&&!startupPending)LoadBackupPage();
     }
     static string Format(object value) { if(value==null)return "未检测"; if(value is bool)return (bool)value?"是":"否"; var text=Convert.ToString(value);if(text=="healthy")return "完整";if(text=="missing")return "未找到";if(text=="incomplete")return "组件不完整";return text; }
     static string RuntimeMode(object value) { var text=Convert.ToString(value);if(text=="DesktopNative")return "桌面原生";if(text=="OfficialStandalone")return "官方独立 CLI";return "需要检查"; }
@@ -386,7 +412,7 @@ public partial class MainWindow : Window {
         else{detectedCliMode="";cliDetectionComplete=false;applyingCliDetection=true;try{cliNative.IsChecked=false;cliStandalone.IsChecked=false;}finally{applyingCliDetection=false;}UpdateCliDetectionHint();}
     }
     void RequireCliChoice() {
-        if(busy&&activeOperation=="status")throw new InvalidOperationException("正在读取当前状态，请稍候再继续。");
+        if(startupPending||busy&&activeOperation=="status")throw new InvalidOperationException("正在读取当前状态，请稍候再继续。");
         if(!cliChoiceManual&&detectedCliMode!="DesktopNative"&&detectedCliMode!="OfficialStandalone")throw new InvalidOperationException("尚未识别保存的 CLI 选择，请手动选择，或到维护恢复检查后重试。");
     }
     string CliChoiceSummary() {
@@ -500,11 +526,18 @@ public partial class MainWindow : Window {
     GitHubNetworkOptions NetworkOptions(){return new GitHubNetworkOptions{githubMirrorEnabled=githubMirrors.IsChecked==true,customGithubMirror=githubMirrors.IsChecked==true?GitHubNetworkOptions.NormalizePrefix(githubCustomMirror.Text):""};}
     string ModelChecks(Dictionary<string,object> options){return modelCatalog.Source+"\n"+modelCatalog.Check(Convert.ToString(options["parentModel"]),Convert.ToString(options["parentEffort"]))+(subagents.IsChecked==true&&!AutoAssign?"\n"+modelCatalog.Check(Convert.ToString(options["childModel"]),Convert.ToString(options["childEffort"])):"")+"\n核对结果不代表账号实时调用权限。";}
     string ProxySummary(){var value=Port();if(value==0)return "关闭（不写入本地 HTTP 代理）";var host=ProxyHost();if(host.Contains(":")&&!host.StartsWith("["))host="["+host+"]";return "http://"+host+":"+value;}
+    internal static string[] WorkDrives(){
+        return DriveInfo.GetDrives().Where(x=>x.DriveType==DriveType.Fixed&&x.IsReady).Select(x=>x.Name.Substring(0,1)).ToArray();
+    }
     internal static string SavedWorkspaceDrive(string home,IEnumerable<string> availableDrives) {
+        try{return WorkspaceDrive(CurrentModelSettings.ReadOptional(Path.Combine(home,"config.toml")),availableDrives);}
+        catch(IOException){return null;}
+        catch(UnauthorizedAccessException){return null;}
+    }
+    internal static string WorkspaceDrive(string config,IEnumerable<string> availableDrives){
+        if(String.IsNullOrEmpty(config))return null;
         try {
-            var config=Path.Combine(home,"config.toml");
-            if(!File.Exists(config))return null;
-            var workspace=ManagedToml.ReadTableString(File.ReadAllText(config,Encoding.UTF8),"desktop","projectlessWorkspaceRoot");
+            var workspace=ManagedToml.ReadTableString(config,"desktop","projectlessWorkspaceRoot");
             var match=System.Text.RegularExpressions.Regex.Match(workspace??"",@"^(?<drive>[A-Z]):\\Codex\\Conversations\\?\z",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             return match.Success?availableDrives.FirstOrDefault(item=>String.Equals(item,match.Groups["drive"].Value,StringComparison.OrdinalIgnoreCase)):null;
         }catch(IOException){return null;}
@@ -675,7 +708,7 @@ public partial class MainWindow : Window {
             }
             backupScrollOffset=e.VerticalOffset;
         }));
-        if(rollbackList.Items.Count==0)r.Children.Add(T(Core.Value(status,"rollbackError","").Length>0?Core.Value(status,"rollbackError",""):status==null?"正在读取可回滚备份，请刷新列表。":"暂未发现初始化备份或独立 CLI 历史缓存。",13,MutedBrush));
+        if(backupError.Length>0||rollbackList.Items.Count==0)r.Children.Add(T(backupError.Length>0?backupError:entries==null?"正在读取可回滚备份…":"暂未发现初始化备份或独立 CLI 历史缓存。",13,MutedBrush));
         r.Children.Add(rollbackList);
         rollbackButton=Button("回滚所选项",async()=>{var entry=SelectedRollbackEntry();if(CanRollback(entry))await Run("rollback-selected","回滚所选项",true,new Dictionary<string,object>{{"rollbackId",Core.Value(entry,"id","")}},RollbackSummary(entry));},false);
         rollbackFolderButton=Button("打开所在文件夹",()=>OpenSelectedRollbackFolder(Open),false);
@@ -688,7 +721,7 @@ public partial class MainWindow : Window {
         },false);
         rollbackList.SelectionChanged+=(s,e)=>{selectedRollbackId=Core.Value(SelectedRollbackEntry(),"id","");UpdateRollbackActions();};
         UpdateRollbackActions();
-        Row(r,rollbackButton,rollbackFolderButton,Button("刷新备份列表",async()=>{if(!busy&&!readingStatus)await RefreshStatusQuietly();},false),rollbackDeleteButton);
+        Row(r,rollbackButton,rollbackFolderButton,Button("刷新备份列表",async()=>{if(!busy&&!readingStatus&&!startupPending)await RefreshStatusQuietly();},false),rollbackDeleteButton);
         var credentials=Card("Windows 凭据","使用 Windows 向导选择备份位置或要还原的备份文件。");
         Row(credentials,
             Button("Windows 凭据备份",()=>OpenWindowsCredentialWizard("B"),false),
@@ -711,7 +744,7 @@ public partial class MainWindow : Window {
     }
     void UpdateRollbackActions(){
         var entry=SelectedRollbackEntry();
-        if(rollbackButton!=null)rollbackButton.IsEnabled=!busy&&CanRollback(entry);
+        if(rollbackButton!=null)rollbackButton.IsEnabled=!busy&&!readingStatus&&backupError.Length==0&&CanRollback(entry);
         if(rollbackFolderButton!=null){
             var canOpen=Core.Value(entry,"path","").Length>0;
             rollbackFolderButton.IsEnabled=canOpen;
@@ -719,7 +752,7 @@ public partial class MainWindow : Window {
             rollbackFolderButton.Foreground=canOpen?TextBrush:B("#A6A6A6");
         }
         if(rollbackDeleteButton!=null){
-            var canDelete=!busy&&Core.Value(status,"rollbackDeleteId","").Length>0;
+            var canDelete=!busy&&!readingStatus&&backupError.Length==0&&Core.Value(status,"rollbackDeleteId","").Length>0;
             rollbackDeleteButton.IsEnabled=canDelete;
             rollbackDeleteButton.Background=B(canDelete?"#963E4A":"#383838");
             rollbackDeleteButton.Foreground=canDelete?TextBrush:B("#A6A6A6");
@@ -863,15 +896,19 @@ public partial class MainWindow : Window {
     }
     int statusDone;
     bool receivedStatus;
-    async Task WaitForStatus(Process worker){
-        await WaitForWorkerExit(worker);
-        if(worker.ExitCode!=0)return;
-        if(!receivedStatus)throw new InvalidDataException("未能读取配置结果，请查看日志后重试。");
-        Motion.Progress(progress,100,preview);
-        banner.Text="配置读取完成";
+    async Task<int> RunWithLog(string op,string id,string disk,int proxy,bool protect,Dictionary<string,object> options){
+        if(op=="status"){
+            var reading=StartOverviewRead(lastLog);
+            await FollowLog(reading);
+            if(reading.Result==0&&!receivedStatus)throw new InvalidDataException("未能读取配置结果，请查看日志后重试。");
+            return reading.Result;
+        }
+        using(var process=StartOperation(op,id,disk,proxy,protect,options)){
+            await FollowLog(Task.Run(()=>process.WaitForExit()));
+            return process.ExitCode;
+        }
     }
-    async Task WaitForWorkerExit(Process process){
-        var exit=Task.Run(()=>process.WaitForExit());
+    async Task FollowLog(Task exit){
         while(await Task.WhenAny(exit,Task.Delay(300))!=exit){
             ReadLog();
             UpdateStageView();
@@ -881,11 +918,9 @@ public partial class MainWindow : Window {
         ReadLog();
         UpdateStageView();
     }
-    Task Run(string op,string title,bool confirm,Dictionary<string,object> extraOptions=null,string confirmationText=null){
-        return RunOperation(op,title,confirm,extraOptions,confirmationText,false);
-    }
-    async Task RunOperation(string op,string title,bool confirm,Dictionary<string,object> extraOptions,string confirmationText,bool startupRead) {
+    async Task Run(string op,string title,bool confirm,Dictionary<string,object> extraOptions=null,string confirmationText=null){
         if(browserToolsPreview){banner.Text="浏览器工具预览 · 可在初始化中体验新流程";return;}
+        if(startupPending){banner.Text="正在检查本机环境，请稍后再试。";return;}
         if(busy){banner.Text="请等待当前操作完成。";return;}
         var refreshStatus=false;var initialize=op=="initialize";var showInitializationResult=false;var initCancelled=false;var initBrowserRepair=false;var initExitCode=1;var initError="";
         if(initialize){initializationSummary="";initializationState="";initializationDesktopUpdatePending=false;initializationDesktopReport=null;progressReadLine=-1;}
@@ -912,35 +947,30 @@ public partial class MainWindow : Window {
             if(op=="doctor"){diagnosisContext=null;diagnosticAdvice="";}
             if(op=="model-network-check")modelNetworkReport=null;
             var id=Guid.NewGuid().ToString("N"); lastLog=OperationLogPath(id);BeginRecord(id,title,lastLog,initialize);rawLogText="";rawDiagnosticText="";chineseLogText="";localizedLines.Clear();showRawLog=false;logInputComplete=false;lastLogSize=-1;parsedLineCount=parsedLogLength=0;logViewport.Reset();
-            using(var process=StartOperation(op,id,disk,proxy,op=="initialize"&&initGuard,options)) {
-                var wait=op=="status"?WaitForStatus(process):WaitForWorkerExit(process);
-                if(startupRead && IsVisible && !wait.IsCompleted)
-                    await ShowWaitWhile(CreateReadDialog(),wait);
-                else await wait;
-                FinishRecord(process.ExitCode==0?"complete":process.ExitCode==2?"partial":"failed",initialize?initializationSummary:chineseLogText); progress.IsIndeterminate=false;
-                if(configOperation){if(compatibilityAdvice.Length==0)compatibilityAdvice=chineseLogText;banner.Text=process.ExitCode==0?"配置检查完成 · 文件结果已显示；会话参数警告需单独验证":"配置处理未全部完成 · 请查看结果和日志";progress.Value=100;repairTab=4;Navigate("连接与修复");}
-                else if(coreOperation){if(desktopCoreAdvice.Length==0)desktopCoreAdvice=chineseLogText;banner.Text=process.ExitCode==0?"桌面启动组件检查完成 · 请查看结果":"桌面启动检查或修复未完成 · 请查看原因";progress.Value=100;repairTab=3;Navigate("连接与修复");if(process.ExitCode!=0&&!preview)MessageBox.Show(this,desktopCoreAdvice,title,MessageBoxButton.OK,MessageBoxImage.Warning);}
-                else if(op=="doctor"){diagnosticAdvice=DiagnosticAdvice.Build(diagnosisContext,process.ExitCode,rawDiagnosticText);var completed=process.ExitCode==0||DiagnosticAdvice.CompletedReport(rawDiagnosticText);banner.Text=completed?"诊断完成 · 已生成操作建议":"诊断未完成 · 已生成排查建议";if(completed)progress.Value=100;repairTab=0;Navigate("连接与修复");if(!preview)CreateDiagnosticDialog().ShowDialog();}
-                else if(op=="relay-enable"||op=="relay-disable"){
-                    banner.Text=process.ExitCode==0?title+"完成":title+"未完成 · 查看日志";
-                    if(page=="初始化")Navigate(page);
-                    else {repairTab=0;Navigate("连接与修复");}
-                    if(process.ExitCode!=0&&!preview)MessageBox.Show(this,chineseLogText,title,MessageBoxButton.OK,MessageBoxImage.Warning);
-                }
-                else if(op=="proxy"){
-                    if(page=="连接与修复")Navigate(page);
-                    if(process.ExitCode==0){progress.Value=100;banner.Text="代理配置已保存";}
-                    else {
-                        banner.Text=process.ExitCode==2?"代理已保存，远控转发同步未完成":"代理配置未完成";
-                        if(!preview)MessageBox.Show(this,chineseLogText,title,MessageBoxButton.OK,MessageBoxImage.Warning);
-                    }
-                }
-                else if(op=="model-network-check"){banner.Text=process.ExitCode==0?"已保存配置的模型线路检查完成":"已保存配置的模型线路检查未通过；请查看日志";progress.Value=100;repairTab=0;Navigate("连接与修复");}
-                else if(op.StartsWith("browser-")){banner.Text=process.ExitCode==0?"浏览器组件已检查 · 可在对话里测试连接":"浏览器操作未完成 · 可查看原因后单独重试";progress.Value=100;Navigate("连接与修复");}
-                else if(initialize){initExitCode=process.ExitCode;showInitializationResult=true;banner.Text=initExitCode==0?"初始化完成 · 日志已保存":initExitCode==2?"初始化部分完成 · 请重试未完成项目":"初始化未完成 · 请查看日志";if(initExitCode==0||initExitCode==2)progress.Value=100;refreshStatus=true;}
-                else if(process.ExitCode!=0) { banner.Text=title+"未完成 · 退出码 "+process.ExitCode+" · 查看日志了解原因"; if(op!="status")MessageBox.Show(this,banner.Text,title,MessageBoxButton.OK,MessageBoxImage.Warning); }
-                else {progress.Value=100;banner.Text=title+"完成 · 日志已保存"; if(op=="status" && (page=="概览"||page=="CLI 管理"))Navigate(page); if(!preview&&(op.StartsWith("guard-")||op=="desktop-update"||op=="official-cli-update"))refreshStatus=true;}
+            var exitCode=await RunWithLog(op,id,disk,proxy,op=="initialize"&&initGuard,options);
+            FinishRecord(exitCode==0?"complete":exitCode==2?"partial":"failed",initialize?initializationSummary:chineseLogText); progress.IsIndeterminate=false;
+            if(configOperation){if(compatibilityAdvice.Length==0)compatibilityAdvice=chineseLogText;banner.Text=exitCode==0?"配置检查完成 · 文件结果已显示；会话参数警告需单独验证":"配置处理未全部完成 · 请查看结果和日志";progress.Value=100;repairTab=4;Navigate("连接与修复");}
+            else if(coreOperation){if(desktopCoreAdvice.Length==0)desktopCoreAdvice=chineseLogText;banner.Text=exitCode==0?"桌面启动组件检查完成 · 请查看结果":"桌面启动检查或修复未完成 · 请查看原因";progress.Value=100;repairTab=3;Navigate("连接与修复");if(exitCode!=0&&!preview)MessageBox.Show(this,desktopCoreAdvice,title,MessageBoxButton.OK,MessageBoxImage.Warning);}
+            else if(op=="doctor"){diagnosticAdvice=DiagnosticAdvice.Build(diagnosisContext,exitCode,rawDiagnosticText);var completed=exitCode==0||DiagnosticAdvice.CompletedReport(rawDiagnosticText);banner.Text=completed?"诊断完成 · 已生成操作建议":"诊断未完成 · 已生成排查建议";if(completed)progress.Value=100;repairTab=0;Navigate("连接与修复");if(!preview)CreateDiagnosticDialog().ShowDialog();}
+            else if(op=="relay-enable"||op=="relay-disable"){
+                banner.Text=exitCode==0?title+"完成":title+"未完成 · 查看日志";
+                if(page=="初始化")Navigate(page);
+                else {repairTab=0;Navigate("连接与修复");}
+                if(exitCode!=0&&!preview)MessageBox.Show(this,chineseLogText,title,MessageBoxButton.OK,MessageBoxImage.Warning);
             }
+            else if(op=="proxy"){
+                if(page=="连接与修复")Navigate(page);
+                if(exitCode==0){progress.Value=100;banner.Text="代理配置已保存";}
+                else {
+                    banner.Text=exitCode==2?"代理已保存，远控转发同步未完成":"代理配置未完成";
+                    if(!preview)MessageBox.Show(this,chineseLogText,title,MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+            }
+            else if(op=="model-network-check"){banner.Text=exitCode==0?"已保存配置的模型线路检查完成":"已保存配置的模型线路检查未通过；请查看日志";progress.Value=100;repairTab=0;Navigate("连接与修复");}
+            else if(op.StartsWith("browser-")){banner.Text=exitCode==0?"浏览器组件已检查 · 可在对话里测试连接":"浏览器操作未完成 · 可查看原因后单独重试";progress.Value=100;Navigate("连接与修复");}
+            else if(initialize){initExitCode=exitCode;showInitializationResult=true;banner.Text=initExitCode==0?"初始化完成 · 日志已保存":initExitCode==2?"初始化部分完成 · 请重试未完成项目":"初始化未完成 · 请查看日志";if(initExitCode==0||initExitCode==2)progress.Value=100;refreshStatus=true;}
+            else if(exitCode!=0) { banner.Text=title+"未完成 · 退出码 "+exitCode+" · 查看日志了解原因"; if(op!="status")MessageBox.Show(this,banner.Text,title,MessageBoxButton.OK,MessageBoxImage.Warning); }
+            else {progress.Value=100;banner.Text=title+"完成 · 日志已保存"; if(op=="status" && (page=="概览"||page=="CLI 管理"))Navigate(page); if(!preview&&(op.StartsWith("guard-")||op=="desktop-update"||op=="official-cli-update"))refreshStatus=true;}
         } catch(System.ComponentModel.Win32Exception ex) {
             if(ex.NativeErrorCode==1223){FinishRecord("cancelled","已取消管理员授权，未开始执行。");banner.Text="已取消管理员授权，未开始执行。";if(initialize){initCancelled=true;showInitializationResult=true;}}
             else if(initialize){initError=DesktopLocalization.ExceptionText(ex);banner.Text="初始化未完成 · 请查看日志";RecordUiError(ex,false);showInitializationResult=true;}
@@ -952,8 +982,8 @@ public partial class MainWindow : Window {
         finally {busy=false;activeOperation="";statusPercent.Visibility=Visibility.Collapsed;operationActivity.State="pending";operationActivity.Visibility=Visibility.Collapsed;progress.IsIndeterminate=false;if(op=="status"&&status==null){cliDetectionComplete=true;UpdateCliDetectionHint();}if(initialize)initializationRequest=null;UpdateBusyControls();}
         if(showInitializationResult){if(!initCancelled&&initExitCode==0&&initializationProgress.Outcome.Length==0){initExitCode=2;initError="未收到完整的执行摘要，未确认的步骤需检查后重试。";}RecoverInitializationResult(initExitCode,initError,initCancelled);initializationState=initCancelled?"cancelled":initExitCode==0?"complete":initExitCode==2?"partial":"failed";FinishRecord(initializationState,String.IsNullOrWhiteSpace(initError)?initializationSummary:initError);wizard=2;Navigate("初始化");RestoreInitializationWindow();if(!ShowInitializationResult(initExitCode,initError,initCancelled,initBrowserRepair))RestoreInitializationWindow();}
         if(op=="status"&&receivedStatus)RefreshModelsInBackground();
-        if(refreshStatus && !preview) await RefreshStatusQuietly();
-        if((op=="rollback-selected"||op=="rollback-delete-all")&&!preview)await RefreshStatusQuietly();
+        if(!preview&&(refreshStatus||op=="rollback-selected"||op=="rollback-delete-all"||page=="备份与回滚"))
+            await RefreshStatusQuietly();
     }
     void ReadLog() {
         if(!File.Exists(lastLog))return;
@@ -997,7 +1027,7 @@ public partial class MainWindow : Window {
                 }
                 display.AppendLine(Core.Value(read,"title","正在读取配置"));
             }
-            else if(line.StartsWith("@@STATUS@@")) {try{status=Core.ReadJson(line.Substring(10).Trim());ApplyCliDetection(status);ApplyOfficialCliAutoUpdateStatus(status);receivedStatus=true;}catch{display.AppendLine("状态输出格式无效，请查看原始日志。");} }
+            else if(line.StartsWith("@@STATUS@@")) {try{ApplyStatus(Core.ReadJson(line.Substring(10).Trim()));receivedStatus=true;}catch{display.AppendLine("状态输出格式无效，请查看原始日志。");} }
             else if(line.StartsWith("@@DIAGNOSIS@@")){try{diagnosisContext=Core.ReadJson(line.Substring(13).Trim());}catch{display.AppendLine("未能读取组件检查结果；建议将依据诊断输出生成。");}}
             else if(line.StartsWith("@@PROGRESS@@")) {try{var p=Core.ReadJson(line.Substring(12).Trim());if(activeOperation=="initialize"&&index>progressReadLine){initializationProgress.Apply(p);progressReadLine=index;}banner.Text=ProgressTitle(Core.Value(p,"title",operationTitle));int step,total;if(int.TryParse(Core.Value(p,"step","0"),out step)&&int.TryParse(Core.Value(p,"total","0"),out total)&&total>1){progress.IsIndeterminate=false;progress.Value=100.0*Math.Max(0,step-1)/total;}display.AppendLine(banner.Text);}catch{display.AppendLine("阶段输出格式无效，请查看原始日志。");} }
             else {diagnostic.AppendLine(line);display.AppendLine(TranslateLogLine(line));}
@@ -1105,25 +1135,82 @@ public partial class MainWindow : Window {
             if(!logViewport.Following||log.VerticalOffset>2||log.HorizontalOffset>2)throw new InvalidDataException("New operation did not reset log following");
         }finally{wizard=0;rawLogText="";chineseLogText="";showRawLog=false;logViewport.Reset();Navigate("日志");}
     }
-    bool readingStatus;
+    bool readingStatus,startupPending;
     int statusRequest;
-    async Task RefreshStatusQuietly() {
+    string backupError="";
+    void ApplyStatus(Dictionary<string,object> current){
+        status=current;
+        ApplyCliDetection(current);
+        ApplyOfficialCliAutoUpdateStatus(current);
+    }
+    async Task FinishStartup(StartupSettings initial){
+        bool redraw=!cliDetectionComplete;
+        if(redraw){
+            operationActivity.State="running";
+            operationActivity.Visibility=Visibility.Visible;
+            progress.IsIndeterminate=Motion.Enabled(preview);
+        }
+        try{
+            var current=await initial.EnvironmentCheck;
+            if(!IsLoaded)return;
+            if(redraw)ApplyStatus(current);
+            banner.Text=IsDesktopUpdatePending(current)?"Codex 正在升级 · 请查看客户端左下角的更新提示":
+                Core.Value(current,"desktopFound","")=="True"&&Core.Value(current,"desktopHealthy","")=="False"?
+                "桌面组件暂不可用 · 请查看 Codex 客户端左下角是否有下载箭头":"环境检查完成";
+            progress.Value=100;
+        }catch(Exception ex){
+            if(!IsLoaded)return;
+            cliDetectionComplete=true;
+            UpdateCliDetectionHint();
+            banner.Text="环境检查未完成 · 请在概览刷新状态";
+            initial.Messages.Add(DesktopLocalization.ExceptionText(ex));
+        }finally{
+            startupPending=false;
+            progress.IsIndeterminate=false;
+            operationActivity.Visibility=Visibility.Collapsed;
+        }
+        SaveStartupLog(initial);
+        if(initial.EnvironmentCheck.IsFaulted)status=null;
+        if(page=="备份与回滚")await RefreshStatusQuietly();
+        else if((redraw&&(page=="概览"||page=="CLI 管理"))||(page=="日志"&&selectedLogRecord==null))Navigate(page);
+        else UpdateBusyControls();
+    }
+    void SaveStartupLog(StartupSettings initial){
+        try{
+            var id=Guid.NewGuid().ToString("N");
+            var path=OperationLogPath(id);
+            var record=OperationRecord.Create(id,"读取当前状态",path);
+            record.started=initial.Started.ToString("o");
+            record.finished=DateTime.Now.ToString("o");
+            record.state=initial.EnvironmentCheck.IsFaulted?"failed":"complete";
+            record.summary=banner.Text;
+            File.WriteAllLines(path,initial.Messages.Concat(new[]{record.summary}),new UTF8Encoding(false));
+            operationRecords[path]=record;
+            if(activeRecord==null)activeRecord=record;
+            PersistRecord(record);
+        }catch(Exception ex){banner.Text="状态日志未保存 · "+DesktopLocalization.ExceptionText(ex);}
+    }
+    async void LoadBackupPage(){
+        await RefreshStatusQuietly();
+    }
+    async Task RefreshStatusQuietly(){
         var request=++statusRequest;
+        bool backups=page=="备份与回滚";
         readingStatus=true;
-        try {
-            var id=Guid.NewGuid().ToString("N");var statusLog=Path.Combine(Core.Logs,id+".log");
-            using(var process=Core.StartWorker("status",id,Environment.SystemDirectory.Substring(0,1),0,false,null))
-                await Task.Run(()=>process.WaitForExit());
-            if(request!=statusRequest||busy)return;
-            if(!File.Exists(statusLog)){banner.Text="未收到状态记录，请重新检测。";return;}
-            string text;using(var fs=new FileStream(statusLog,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))using(var reader=new StreamReader(fs,Encoding.UTF8))text=reader.ReadToEnd();
-            var line=text.Split('\n').LastOrDefault(x=>x.StartsWith("@@STATUS@@",StringComparison.Ordinal));
-            if(line==null){banner.Text="未收到检测结果，请重新检测。";return;}
-            status=Core.ReadJson(line.Substring(10).Trim());
-            ApplyCliDetection(status);ApplyOfficialCliAutoUpdateStatus(status);
-            if(page=="概览"||page=="CLI 管理"||page=="备份与回滚")Navigate(page);
-        } catch(Exception ex) {if(request==statusRequest)banner.Text="状态刷新失败 · "+DesktopLocalization.ExceptionText(ex);}
-        finally{if(request==statusRequest)readingStatus=false;}
+        if(backups){backupError="";UpdateRollbackActions();}
+        try{
+            var notes=new List<string>();
+            var result=await Task.Run(()=>NativeDesktopWorker.ReadStatus(backups,notes.Add));
+            if(request!=statusRequest||busy||!IsLoaded)return;
+            ApplyStatus(result);
+            if(!result.ContainsKey("officialCliAutoUpdateEnabled")&&notes.Count>0)banner.Text=notes.Last();
+        }catch(Exception ex){
+            if(request!=statusRequest||!IsLoaded)return;
+            banner.Text="状态刷新失败 · "+DesktopLocalization.ExceptionText(ex);
+            if(backups)backupError="备份读取未完成，请刷新列表重试。";
+        }finally{if(request==statusRequest)readingStatus=false;}
+        if(page=="备份与回滚"&&!backups){await RefreshStatusQuietly();return;}
+        if(page=="概览"||page=="CLI 管理"||page=="备份与回滚")Navigate(page);
     }
     static string ProgressTitle(string value) {
         var titles=new Dictionary<string,string>{{"Confirm folder-management drive","确认工作盘"},{"Run full initialization and backup","备份并完成初始化配置"},{"Install folder management and binding","安装文件夹管理并绑定工作区"},{"Check and repair CUA runtime","检查并按需修复电脑操作组件"},{"Install and verify Luna configuration","安装并校验 Luna 配置"},{"Rebuild proxy configuration","重建代理配置"},{"Rollback latest initialization backup","回滚最新初始化备份"},{"Check CUA runtime","检查电脑操作组件"},{"Repair CUA runtime","修复电脑操作组件"}};
