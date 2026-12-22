@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.1",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.1/CodexInitKit.exe",
-  "sha256": "9c9b4e320d08fda31eb57a29eda5982db94f3169031a68de962c405bc7474df9",
-  "notes": "加快启动和环境检测，检测期间可先选择初始化选项。加快状态刷新和备份列表加载。"
+  "version": "2.5.2",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.2/CodexInitKit.exe",
+  "sha256": "8525a78f0ef4a35c9c04dea4edf42bb0fa2276f790f11ab09a5d96bc0601e416",
+  "notes": "Chrome 新增智能标签页管理，优先复用已有网页，断线后可授权恢复。检测到重复页面或可能未保存的草稿时，保留原页。"
 }

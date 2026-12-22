@@ -378,6 +378,12 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             tools.InstallPlaywright(()=>changes++);
             Assert(changes==1&&!tools.PlaywrightRulesNeedUpdate(),"managed skill not updated");
             Assert(tools.PlaywrightPreferredBrowser()=="","no preference should require an explicit choice");
+            var tabFile=Path.Combine(paths.Home,"browser-tools","playwright-tabs.cjs");
+            Assert(tools.ManageChromeTabs&&NativeData.Read(tabFile)==NativeData.Resource("PlaywrightTabs.cjs"),"missing Chrome tab helper");
+            tools.ManageChromeTabs=false;
+            Assert(!new NativeBrowserTools(paths,new NativeServices(),null).ManageChromeTabs,"lost tab preference");
+            tools.ManageChromeTabs=true;
+            Assert(tools.ManageChromeTabs,"cannot re-enable Chrome tab management");
             tools.SavePlaywrightPreferredBrowser("firefox");
             Assert(new NativeBrowserTools(paths,new NativeServices(),null).PlaywrightPreferredBrowser()=="firefox","Firefox preference not inherited");
             tools.SavePlaywrightPreferredBrowser("msedge");

@@ -28,7 +28,10 @@ async function pair() {
   const { parseArgs, program } = loadPairingProgram(packageEntry);
   const run = (args) => program({ args: parseArgs([...args, '--session=' + session, '--json']) });
   try {
-    await run(['attach', '--extension=' + browser]);
+    const args = ['attach', '--extension=' + browser];
+    if (browser === 'chrome' && !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled')))
+      args.push('--no-tab-group');
+    await run(args);
     return process.exitCode || 0;
   } finally {
     if (mode === 'verify')

@@ -29,7 +29,7 @@ public partial class MainWindow {
     bool previewFirefoxReady;
     string previewPreferredBrowser="";
     readonly HashSet<string> previewVerifiedPlaywrightBrowsers=new HashSet<string>();
-    bool previewPlaywrightVerificationSucceeds=true;
+    bool previewPlaywrightVerificationSucceeds=true,previewManageChromeTabs=true;
 
     void ConfigureFeatureHints(){
         foreach(var choice in new[]{playwrightCli,chromeDevToolsMcp}){
@@ -278,6 +278,13 @@ public partial class MainWindow {
         browserSettings.Children.Add(setup);
         browserSettings.Children.Add(PlaywrightSettingsDivider());
         browserSettings.Children.Add(preference);
+        var manage=new CheckBox{Name="ManageChromeTabs",Style=(Style)Resources["KitCheck"],
+            Content="智能管理浏览器标签页",Margin=new Thickness(0,8,0,3),
+            IsChecked=preview&&InspectBrowserTools==null?previewManageChromeTabs:BrowserToolInspector().ManageChromeTabs};
+        var tabOptions=new StackPanel();
+        tabOptions.Children.Add(manage);
+        tabOptions.Children.Add(T("优先复用 Chrome 原网页，减少重复打开。断线恢复可能需要你确认授权。",12,MutedBrush));
+        preference.Children.Add(tabOptions);
         var tokenBox=new PasswordBox{
             Name="PlaywrightToken",Style=(Style)Resources["KitPasswordInput"],MaxLength=560
         };
@@ -374,6 +381,10 @@ public partial class MainWindow {
                     if(preview&&InspectBrowserTools==null)previewPreferredBrowser=value;
                     else BrowserToolInspector().SavePlaywrightPreferredBrowser(value);
                 }
+                if(value=="chrome"){
+                    if(preview&&InspectBrowserTools==null)previewManageChromeTabs=manage.IsChecked==true;
+                    else BrowserToolInspector().ManageChromeTabs=manage.IsChecked==true;
+                }
                 Motion.Close(dialog,true,preview);
             }catch(Exception ex){
                 preferenceStatus.Text="浏览器偏好未保存。"+DesktopLocalization.ExceptionText(ex);
@@ -447,6 +458,7 @@ public partial class MainWindow {
         tokenActions.Children.Add(verify);
         Action updateTokenSection=()=>{
             var browser=selected();
+            tabOptions.Visibility=browser=="chrome"?Visibility.Visible:Visibility.Collapsed;
             bool applies=PlaywrightCredentials.UsesExtension(browser);
             tokenSection.Visibility=applies?Visibility.Visible:Visibility.Collapsed;
             bool verified=false;
@@ -710,6 +722,13 @@ public partial class MainWindow {
                     throw new InvalidOperationException("Firefox 不应要求扩展令牌。");
                 return;
             }
+            browsers[0].IsChecked=true;
+            var manage=InitializationFlowTests.Descendants<CheckBox>((DependencyObject)dialog.Content).Single(b=>b.Name=="ManageChromeTabs");
+            if(manage.IsChecked!=true||((FrameworkElement)manage.Parent).Visibility!=Visibility.Visible)
+                throw new InvalidOperationException("Chrome 智能管理默认选项缺失。");
+            browsers[1].IsChecked=true;
+            if(((FrameworkElement)manage.Parent).Visibility!=Visibility.Collapsed)
+                throw new InvalidOperationException("Edge 不应显示 Chrome 标签页设置。");
             browsers[0].IsChecked=true;
             var token=InitializationFlowTests.Descendants<PasswordBox>((DependencyObject)dialog.Content).Single();
             var verify=InitializationFlowTests.Descendants<Button>((DependencyObject)dialog.Content).Single(b=>Equals(b.Content,"验证连接"));

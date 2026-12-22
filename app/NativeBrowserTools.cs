@@ -41,6 +41,16 @@ internal sealed class NativeBrowserTools {
     string PlaywrightLauncher{get{return Path.Combine(root,"playwright-launcher.cjs");}}
     string PlaywrightPairScript{get{return Path.Combine(root,"playwright-pair.cjs");}}
     string PlaywrightWindowScript{get{return Path.Combine(root,"playwright-window-mode.cjs");}}
+    string TabScript{get{return Path.Combine(root,"playwright-tabs.cjs");}}
+    string TabsDisabled{get{return Path.Combine(root,"playwright-tabs-disabled");}}
+    internal bool ManageChromeTabs {
+        get{return !File.Exists(TabsDisabled);}
+        set{
+            if(value==ManageChromeTabs)return;
+            if(value)File.Delete(TabsDisabled);
+            else NativeData.Write(TabsDisabled,"disabled\n");
+        }
+    }
     string PlaywrightConnectHelper{get{return Path.Combine(root,"CodexInitKit.PlaywrightConnect.exe");}}
     string PlaywrightBrowserPreferencePath{get{return Path.Combine(root,BrowserPreferenceFile);}}
 
@@ -130,6 +140,9 @@ internal sealed class NativeBrowserTools {
             &&(NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
                 ||!File.Exists(PlaywrightConnectHelper)||!File.Exists(PlaywrightPairScript)
                 ||!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=NativeData.Resource("PlaywrightWindowMode.cjs")
+                ||!File.Exists(TabScript)||NativeData.Read(TabScript)!=NativeData.Resource("PlaywrightTabs.cjs")
+                ||NativeData.Read(PlaywrightPairScript)!=NativeData.Resource("PlaywrightPair.cjs")
+                ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-tabs.cjs")
                 ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-window-mode.cjs"));
     }
 
@@ -164,6 +177,11 @@ internal sealed class NativeBrowserTools {
             "  return;\n"+
             "}\n"+
             "process.env.PLAYWRIGHT_MCP_BACKGROUND ||= '1';\n"+
+            "if (process.argv[2] === 'tab') {\n"+
+            "  require('./playwright-tabs.cjs').main("+NativeData.Json.Serialize(entry)+", preferred, process.argv.slice(3))\n"+
+            "    .then(r => console.log(JSON.stringify(r)), () => { console.error('标签页任务未完成，请核对原网页后再继续。'); process.exitCode = 1; });\n"+
+            "  return;\n"+
+            "}\n"+
             "if (process.argv[2] === 'attach-auto') {\n"+
             "  const browser = process.argv[3] || preferred;\n"+
             "  if (process.argv.length > 4 || !['chrome', 'msedge'].includes(browser)) {\n"+
@@ -189,6 +207,8 @@ internal sealed class NativeBrowserTools {
         var currentSkill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
         if(currentSkill!=skill)throw new IOException("操作期间 Playwright 技能发生变化，已保留现有修改，请重试。");
         if(skill!=expected)beforeWrite();
+        var tabs=NativeData.Resource("PlaywrightTabs.cjs");
+        if(!File.Exists(TabScript)||NativeData.Read(TabScript)!=tabs)NativeData.Write(TabScript,tabs);
         var windowScript=NativeData.Resource("PlaywrightWindowMode.cjs");
         if(!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=windowScript)
             NativeData.Write(PlaywrightWindowScript,windowScript);
@@ -281,7 +301,8 @@ internal sealed class NativeBrowserTools {
             services.Log("未找到 Init Kit 管理的 Playwright CLI。");
             return;
         }
-        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,PlaywrightPairScript,PlaywrightWindowScript,PlaywrightConnectHelper,BrowserCache,PlaywrightBrowserPreferencePath});
+        var assets=PackageFolders(PlaywrightPackage).Concat(new[]{PlaywrightLauncher,PlaywrightPairScript,PlaywrightWindowScript,PlaywrightConnectHelper,BrowserCache,PlaywrightBrowserPreferencePath,TabScript,TabsDisabled})
+            .Concat(Directory.Exists(root)?Directory.GetFiles(root,"playwright-tab-*.id"):new string[0]);
         RemoveAssets(assets,()=>{
             BackupRemoval(paths.PlaywrightSkill);
             File.Delete(paths.PlaywrightSkill);

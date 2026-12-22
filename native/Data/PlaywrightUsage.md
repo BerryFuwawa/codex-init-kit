@@ -4,7 +4,9 @@
 
 用户明确指定其他工具，或 Playwright 确实无法完成当前步骤时，可以使用内置浏览器或 Codex 浏览器插件。切换前核对是否需要保留当前账号、表单或页面状态。
 
-同一任务沿用现有会话。开始或重试前先查看会话和标签页，已有目标页就复用。打开独立会话时把首选值传给 `open --browser`，例如 `open --browser=chrome`。登录跳转、需要并排对照或需要保留当前页面时再开新标签。结束时保留用户原有的标签页，接入日常浏览器后使用 `detach` 断开连接。
+同一任务沿用现有会话。开始或重试前先查看会话和标签页，已有目标页就复用。打开独立会话时把首选值传给 `open --browser`，例如 `open --browser=chrome`。保留用户的标签页及共享连接，仅对自己独占且不再使用的连接执行 `detach`。
+
+操作已打开的 Chrome 网页先用 `tab https://目标站点 --session=已有会话名`，默认会话 chrome。disabled 时沿用普通流程。ready 后加 `--file=任务.cjs` 在同站点互斥执行本地脚本（`module.exports=async page=>...`），先核对账号和页面。busy、重复页或结果不明时停下核实，不重发。已有网页不可见时不要反复配对、关页或重开。经用户同意并已开启 Chrome 远程调试时可加 `--recover`，也可请用户在扩展里选择原页。仅明确需要且确认不存在时加 `--open`，仅按要求对助手创建的无草稿页用 `--close`，返回 closed 才算关闭。
 
 需要使用 Edge 时，独立会话可用 `open --browser=msedge`。需要 Firefox 时，先在 Init Kit 的「浏览器设置」中确认下载 Playwright 专用 Firefox，再用 `open --browser=firefox`。
 
