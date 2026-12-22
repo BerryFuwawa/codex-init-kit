@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.2",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.2/CodexInitKit.exe",
-  "sha256": "8525a78f0ef4a35c9c04dea4edf42bb0fa2276f790f11ab09a5d96bc0601e416",
-  "notes": "Chrome 新增智能标签页管理，优先复用已有网页，断线后可授权恢复。检测到重复页面或可能未保存的草稿时，保留原页。"
+  "version": "2.5.3",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.3/CodexInitKit.exe",
+  "sha256": "e2c34a7c9787f341966f813e179cdbd84e368453f5b915fb972b875ab97edc85",
+  "notes": "Chrome 优先复用已有连接，减少重复授权弹窗。断线后保留原网页，需要手动选页时再提示。"
 }

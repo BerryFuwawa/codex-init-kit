@@ -142,7 +142,7 @@ internal sealed class NativeBrowserTools {
                 ||!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=NativeData.Resource("PlaywrightWindowMode.cjs")
                 ||!File.Exists(TabScript)||NativeData.Read(TabScript)!=NativeData.Resource("PlaywrightTabs.cjs")
                 ||NativeData.Read(PlaywrightPairScript)!=NativeData.Resource("PlaywrightPair.cjs")
-                ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-tabs.cjs")
+                ||!NativeData.Read(PlaywrightLauncher).Contains("managedChromeAttach")
                 ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-window-mode.cjs"));
     }
 
@@ -182,6 +182,13 @@ internal sealed class NativeBrowserTools {
             "    .then(r => console.log(JSON.stringify(r)), () => { console.error('标签页任务未完成，请核对原网页后再继续。'); process.exitCode = 1; });\n"+
             "  return;\n"+
             "}\n"+
+            "const args = process.argv.slice(2);\n"+
+            "const managedChromeAttach = !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled')) &&\n"+
+            "  ((args[0] === 'attach-auto' && (args[1] || preferred) === 'chrome') || (args.includes('attach') && args.includes('--extension=chrome')));\n"+
+            "if (managedChromeAttach) {\n"+
+            "  require('./playwright-tabs.cjs').attach("+NativeData.Json.Serialize(entry)+",args,start).catch(()=>{console.error('原连接暂不可用，请保留网页，稍后复查。');process.exitCode=1;});\n"+
+            "} else start();\n"+
+            "function start() {\n"+
             "if (process.argv[2] === 'attach-auto') {\n"+
             "  const browser = process.argv[3] || preferred;\n"+
             "  if (process.argv.length > 4 || !['chrome', 'msedge'].includes(browser)) {\n"+
@@ -202,7 +209,7 @@ internal sealed class NativeBrowserTools {
             "  delete process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN;\n"+
             "}\n"+
             "require('./playwright-window-mode.cjs').enableFor("+NativeData.Json.Serialize(entry)+");\n"+
-            "require("+NativeData.Json.Serialize(entry)+");\n";
+            "require("+NativeData.Json.Serialize(entry)+");\n}\n";
         var expected=PlaywrightSkill();
         var currentSkill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
         if(currentSkill!=skill)throw new IOException("操作期间 Playwright 技能发生变化，已保留现有修改，请重试。");

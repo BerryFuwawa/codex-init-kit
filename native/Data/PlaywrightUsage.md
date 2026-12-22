@@ -6,7 +6,7 @@
 
 同一任务沿用现有会话。开始或重试前先查看会话和标签页，已有目标页就复用。打开独立会话时把首选值传给 `open --browser`，例如 `open --browser=chrome`。保留用户的标签页及共享连接，仅对自己独占且不再使用的连接执行 `detach`。
 
-操作已打开的 Chrome 网页先用 `tab https://目标站点 --session=已有会话名`，默认会话 chrome。disabled 时沿用普通流程。ready 后加 `--file=任务.cjs` 在同站点互斥执行本地脚本（`module.exports=async page=>...`），先核对账号和页面。busy、重复页或结果不明时停下核实，不重发。已有网页不可见时不要反复配对、关页或重开。经用户同意并已开启 Chrome 远程调试时可加 `--recover`，也可请用户在扩展里选择原页。仅明确需要且确认不存在时加 `--open`，仅按要求对助手创建的无草稿页用 `--close`，返回 closed 才算关闭。
+操作已打开的 Chrome 网页先用 `tab https://目标站点 --session=已有会话名`，复用返回的 session，勿按名字猜页面。ready 后加 `--file=任务.cjs` 在同站点互斥执行（`module.exports=async page=>...`），先核对账号和页面。disabled 沿用普通流程。busy、重复或结果不明时先核实，不重发。已有网页不可见，保留原页，不要重开、反复配对或自动请求手动授权。用户已同意且启用 Chrome 远程调试时才加 `--recover`，授权连接闲置 15 分钟释放。失败停止重试。仅明确需要且确认不存在时加 `--open`，只按要求对助手创建的无草稿页用 `--close`，返回 closed 才算关闭。
 
 需要使用 Edge 时，独立会话可用 `open --browser=msedge`。需要 Firefox 时，先在 Init Kit 的「浏览器设置」中确认下载 Playwright 专用 Firefox，再用 `open --browser=firefox`。
 
@@ -18,6 +18,6 @@
 
 需要现有登录状态时，先检查是否已有可复用的 Playwright 会话。有就直接使用。需要新连接时，主动用上方入口运行 `attach-auto chrome` 或 `attach-auto msedge`。本机程序会从 Windows 凭据管理器取用对应浏览器的令牌，成功后按返回的会话名继续。令牌只由本机程序取用。
 
-如果提示令牌缺失或连接失败，请用户在 Init Kit 的「Playwright CLI → 浏览器设置」中粘贴令牌并验证连接。不要在对话里索取令牌。用户明确要接管一个已打开的标签页，且当前会话无法使用该标签页时，可用 `attach --extension=chrome --init-kit-manual-approval`（Edge 用 `msedge`），由用户在扩展里授权并选择标签页。
+令牌确实缺失或失效时请用户在 Init Kit「浏览器设置」粘贴并验证，勿在聊天索取。仅用户明确要求手动选页时，用 `attach --extension=chrome --init-kit-manual-approval --select-existing --session=原会话名-reconnect`，选中原标签后复查网址。Edge 使用 `msedge` 和原手动授权参数。
 
 后台模式默认开启。独立浏览器默认有窗口，Chrome 和 Edge 会尽量以最小化状态打开。沿用现有标签，避免为填写、点击或读取主动调用 `bringToFront()`、激活标签窗口或用桌面键鼠抢占焦点。页面操作通常直接定位控件即可。确实需要用户登录、授权或查看界面时，说明原因，由用户从任务栏打开。仅当用户明确要求前台操作时，才为新会话设置 `PLAYWRIGHT_MCP_BACKGROUND=0`。
