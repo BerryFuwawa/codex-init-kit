@@ -323,7 +323,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             f.Trace.Clear();f.Fail="playwright";
             Assert(f.Run(options,false)==2&&f.Trace.Contains("playwright")&&f.Trace.Contains("chrome-devtools"),"browser tool failure stopped the other");
             f.Trace.Clear();f.Fail="";options["retryStages"]="playwright";
-            Assert(f.Run(options,false)==0&&f.Trace.SequenceEqual(new[]{"capture","playwright"}),"unrelated stage ran on retry");
+            Assert(f.Run(options,false)==0&&f.Trace.SequenceEqual(new[]{"playwright"}),"unrelated stage ran on retry");
         });
         Check("浏览器工具识别已安装并独立卸载",()=>{
             var paths=BrowserToolsFiles(Path.Combine(root,"browser-tools-detection"));
@@ -368,6 +368,28 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             Assert(commands.Calls.Count==2&&commands.Calls[1].EndsWith("install-browser firefox")&&tools.PlaywrightFirefoxReady(),"Firefox did not prepare the private browser and shortcut preference");
             tools.PreparePlaywrightFirefox();
             Assert(commands.Calls.Count==2&&!Core.NeedsAdmin(NativeBrowserTools.InstallFirefoxOperation),"Firefox was redownloaded or requested elevation");
+        });
+        Check("修复缺失后台设置的 Playwright 入口并保留个人选择",()=>{
+            var paths=BrowserToolsFiles(Path.Combine(root,"playwright-launcher-repair"),false);
+            var commands=new CommandsFake{P=paths};
+            var services=new NativeServices{Commands=commands};
+            var tools=new NativeBrowserTools(paths,services,null);
+            tools.InstallPlaywright(()=>{});
+            tools.SavePlaywrightPreferredBrowser("msedge");
+            tools.ManageChromeTabs=false;
+            var file=Path.Combine(paths.Home,"browser-tools","playwright-launcher.cjs");
+            var expected=NativeData.Read(file);
+            NativeData.Write(file,expected.Replace("process.env.PLAYWRIGHT_MCP_BACKGROUND ||= '1';",""));
+            tools=new NativeBrowserTools(paths,services,null);
+            Assert(tools.PlaywrightRulesNeedUpdate(),"Incomplete launcher was reported current");
+            int writes=0;
+            tools.InstallPlaywright(()=>writes++);
+            Assert(tools.IntegrationChanged&&NativeData.Read(file)==expected&&writes==0,"Launcher repair changed the skill or did not restore the entry");
+            var calls=commands.Calls.Count;
+            tools=new NativeBrowserTools(paths,services,null);
+            tools.InstallPlaywright(()=>writes++);
+            Assert(commands.Calls.Count==calls&&writes==0&&!tools.IntegrationChanged&&!tools.PlaywrightRulesNeedUpdate(),"Unchanged installation repeated setup");
+            Assert(!tools.ManageChromeTabs&&tools.PlaywrightPreferredBrowser()=="msedge","Repair reset browser settings");
         });
         Check("Playwright 只更新本工具已启用的技能",()=>{
             var paths=BrowserToolsFiles(Path.Combine(root,"playwright-rules-update"),false);
@@ -721,7 +743,23 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         Check("任务注册失败仍报告已保存程序",()=>{var f=new Fixture();var c=f.Component();MakePackage(c.Current);c.RegisterGuard=(exe,sid)=>{throw new IOException("fixture registration failure");};try{c.Protection();}catch(IOException){}Assert(c.Changes.Any(x=>x.id=="guard"&&x.saved.Contains("程序已保存"))&&!c.Changes.Any(x=>x.saved.Contains("登录任务已注册")),"partial guard misreported");});
         Check("结果页展示生效范围而非当前实例成功",()=>HeadlessEffectResult());
         Check("已保存网络配置与官方诊断结果",()=>NetworkDiagnosticsTests.Run(Path.Combine(root,"network-core")));
-        Check("完整初始化已退出时无需关闭授权",()=>{var f=new Fixture();var s=Settings();var report=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));Assert(((System.Collections.IList)report["processes"]).Count==0&&f.Run(s,false)==0&&f.Process.Requested==0,"empty process flow");});
+        Check("独立步骤重试不查询或关闭桌面进程",()=>{
+            var f=new Fixture();f.AddDesktop(42,500);
+            var lookups=((DesktopFake)f.Services.Desktop).Lookups;
+            var s=Settings();s["playwrightCli"]=true;s["chromeDevToolsMcp"]=true;s["remoteRelay"]=true;
+            s["retryStages"]=String.Join(",",new[]{NativeBrowserTools.PlaywrightStage,NativeBrowserTools.ChromeDevToolsStage,OfficialCliAutoUpdate.Operation,"relay"});
+            var report=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));
+            Assert(!(bool)report["requiresClose"]&&((System.Collections.IList)report["processes"]).Count==0,"independent retry requested authorization");
+            Assert(f.Run(s,false,10808)==0&&f.Trace.SequenceEqual(new[]{"relay","official-auto-on","playwright","chrome-devtools"}),"independent retry did not complete selected stages");
+            Assert(f.Process.Scans==0&&f.Process.Requested==0&&((DesktopFake)f.Services.Desktop).Lookups==lookups,"independent retry touched desktop");
+        });
+        Check("完整初始化已退出时仅在执行阶段核对电脑操作组件",()=>{
+            var f=new Fixture();var s=Settings();s["cuaRepair"]=true;s["browserRepair"]=true;
+            var report=Core.ReadJson(Core.Json.Serialize(NativeDesktopWorkflow.Preflight(f.P,f.Services,NativeDesktopWorkflow.Options(s,10808),s)));
+            Assert(!(bool)report["requiresClose"]&&((System.Collections.IList)report["processes"]).Count==0
+                &&f.Process.Scans==1&&((DesktopFake)f.Services.Desktop).Lookups==1,"duplicate component inspection before initialization");
+            Assert(f.Run(s,false)==0&&f.Process.Requested==0&&f.Process.Scans>1&&f.Trace.Contains("browser"),"execution skipped mandatory checks");
+        });
         Check("完整初始化关闭确认取消且保留选项",()=>HeadlessFullInitializationCancel());
         Check("初始化结果使用官方图标且无额外启动入口",()=>HeadlessInitializationStartup());
         ExperienceChecks();
@@ -758,7 +796,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
     static Dictionary<string,object> Settings(){var s=Core.NormalizeOptions(null);s["cuaRepair"]=false;return s;}
     sealed class RegistryFake:INativeRegistry {internal Dictionary<string,RegistryValueState> V=new Dictionary<string,RegistryValueState>();public RegistryValueState Get(string k){return V.ContainsKey(k)?V[k]:new RegistryValueState{Exists=false};}public RegistryValueState GetMachine(string k){return new RegistryValueState{Exists=false};}public void Set(string k,RegistryValueState v){V[k]=v;}}
     sealed class DesktopFake:INativeDesktop {internal OfficialDesktop App;internal int Lookups;public OfficialDesktop Discover(){Lookups++;return App;}}
-    sealed class ProcessFake:INativeProcesses {internal List<ProcessIdentity> Entries=new List<ProcessIdentity>();internal int Requested;public List<ProcessIdentity> List(NativePaths p,OfficialDesktop app){return Entries.ToList();}public List<ProcessIdentity> RuntimeUsers(NativePaths p,OfficialDesktop app){return List(p,app);}public void Terminate(ProcessIdentity p){Requested++;Entries.RemoveAll(x=>x.Key==p.Key);}public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop app,IEnumerable<ProcessIdentity> tracked,int ms){return Entries.ToList();}}
+    sealed class ProcessFake:INativeProcesses {internal List<ProcessIdentity> Entries=new List<ProcessIdentity>();internal int Requested,Scans;public List<ProcessIdentity> List(NativePaths p,OfficialDesktop app){Scans++;return Entries.ToList();}public List<ProcessIdentity> RuntimeUsers(NativePaths p,OfficialDesktop app){return List(p,app);}public void Terminate(ProcessIdentity p){Requested++;Entries.RemoveAll(x=>x.Key==p.Key);}public List<ProcessIdentity> Wait(NativePaths p,OfficialDesktop app,IEnumerable<ProcessIdentity> tracked,int ms){return Entries.ToList();}}
     sealed class DownloadsFake:INativeDownloads {internal int Calls,TextCalls,FileCalls;internal bool Online,BadDigest;internal string DesktopManifest;public string Text(string url,Func<string,bool> validate){Calls++;TextCalls++;if(!Online)throw new IOException("offline fixture");if(url==NativeDesktopComponents.DesktopVersionManifest){if(DesktopManifest==null||!validate(DesktopManifest))throw new IOException("invalid desktop fixture");return DesktopManifest;}var value="{\"tag_name\":\"rust-v1.2.3\",\"assets\":[{\"name\":\"codex-package-x86_64-pc-windows-msvc.tar.gz\",\"digest\":\"sha256:"+NativeCua.HashBytes(Encoding.UTF8.GetBytes("archive-fixture"))+"\"}]}";if(!validate(value))throw new IOException("invalid fixture");return value;}public void File(string url,string target,Action<string> validate){Calls++;FileCalls++;if(!Online)throw new IOException("offline fixture");NativeFile.WriteAllText(target,BadDigest?"bad":"archive-fixture",new UTF8Encoding(false));validate(target);}}
     sealed class CommandsFake:INativeCommands {
         internal Func<string,int,NativeCommandResult> CliProbe;

@@ -57,19 +57,25 @@ public sealed class WindowsNativeProcesses:INativeProcesses {
     static extern bool GetProcessTimes(Microsoft.Win32.SafeHandles.SafeProcessHandle process,out long created,out long exited,out long kernel,out long user);
     [DllImport("advapi32.dll",SetLastError=true)]
     static extern bool OpenProcessToken(Microsoft.Win32.SafeHandles.SafeProcessHandle process,uint access,out Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool QueryFullProcessImageName(Microsoft.Win32.SafeHandles.SafeProcessHandle process,int flags,StringBuilder path,ref int length);
+    const uint QueryLimitedInformation=0x1000;
+    static string ProcessOwner(Microsoft.Win32.SafeHandles.SafeProcessHandle process){
+        const uint TokenQuery=0x0008;
+        Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token;
+        if(!OpenProcessToken(process,TokenQuery,out token))return null;
+        using(token)
+        using(var identity=new WindowsIdentity(token.DangerousGetHandle()))
+            return identity.User.Value;
+    }
     static string ProcessOwner(ProcessIdentity entry){
-        const uint QueryLimitedInformation=0x1000,TokenQuery=0x0008;
         using(var process=OpenProcess(QueryLimitedInformation,false,entry.Id)){
             long created,exited,kernel,user;
             if(process.IsInvalid||!GetProcessTimes(process,out created,out exited,out kernel,out user))return null;
             // WMI 的创建时间只保留到微秒，进程句柄返回的时间精确到 100 纳秒。
             if(DateTime.FromFileTimeUtc(created).Ticks/10!=entry.Started/10)
                 throw new InvalidOperationException("进程已变化，无法核验原进程所属用户。");
-            Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token;
-            if(!OpenProcessToken(process,TokenQuery,out token))return null;
-            using(token)
-            using(var identity=new WindowsIdentity(token.DangerousGetHandle()))
-                return identity.User.Value;
+            return ProcessOwner(process);
         }
     }
     static ProcessIdentity Entry(ManagementObject p){
@@ -106,7 +112,40 @@ public sealed class WindowsNativeProcesses:INativeProcesses {
         }finally{foreach(var p in candidates.Values)p.Dispose();}
     }
     public List<ProcessIdentity> List(NativePaths paths,OfficialDesktop desktop){return Scan(paths,desktop,null,false);}
-    public List<ProcessIdentity> RuntimeUsers(NativePaths paths,OfficialDesktop desktop){return Scan(paths,desktop,null,true);}
+    // Runtime checks need the actual executable, including the release behind a "current" junction.
+    // Initialization and termination use the full WMI process tree and recheck each identity separately.
+    public List<ProcessIdentity> RuntimeUsers(NativePaths paths,OfficialDesktop desktop){
+        var roots=RuntimeRoots(paths,desktop);
+        string owner;
+        using(var identity=WindowsIdentity.GetCurrent())owner=identity.User.Value;
+        int session;
+        using(var current=Process.GetCurrentProcess())session=current.SessionId;
+        var users=new List<ProcessIdentity>();
+        var buffer=new StringBuilder(1024);
+        var processes=Process.GetProcesses();
+        try{
+            foreach(var p in processes){
+                if(p.SessionId!=session)continue;
+                using(var handle=OpenProcess(QueryLimitedInformation,false,p.Id)){
+                    if(handle.IsInvalid){
+                        if(ChildNames.Contains(p.ProcessName)&&!Gone(p.Id))return Scan(paths,desktop,null,true);
+                        continue;
+                    }
+                    var length=buffer.Capacity;
+                    if(!QueryFullProcessImageName(handle,0,buffer,ref length))return Scan(paths,desktop,null,true);
+                    var path=buffer.ToString();
+                    if(!IsDesktopExecutable(path)&&!roots.Any(root=>NativeData.Inside(path,root)))continue;
+                    long created,exited,kernel,user;
+                    if(!GetProcessTimes(handle,out created,out exited,out kernel,out user))return Scan(paths,desktop,null,true);
+                    var sid=ProcessOwner(handle);
+                    if(sid==null)return Scan(paths,desktop,null,true);
+                    if(sid==owner)users.Add(new ProcessIdentity{Id=p.Id,SessionId=session,Name=p.ProcessName,Path=path,
+                        Started=DateTime.FromFileTimeUtc(created).Ticks/10*10,Owner=sid});
+                }
+            }
+            return users;
+        }finally{foreach(var p in processes)p.Dispose();}
+    }
     static bool ConfirmExited(Process process){try{return process.WaitForExit(500);}catch(Win32Exception){return false;}catch(InvalidOperationException){return false;}}
     internal static InvalidOperationException TerminationFailure(ProcessIdentity process,string stage,Exception error){var wmi=error as ManagementException;var windows=error as Win32Exception;var detail=wmi!=null?"WMI 错误 "+wmi.ErrorCode+"（0x"+unchecked((uint)(int)wmi.ErrorCode).ToString("X8")+"）":windows!=null?"Windows 错误码 "+windows.NativeErrorCode:error is UnauthorizedAccessException?"权限不足":error.GetType().Name;return new InvalidOperationException(stage+"未完成："+process.Name+"（PID "+process.Id+"）；"+detail+"："+error.Message.Trim()+"。尚未确认目标退出，初始化已停止。",error);}
     public void Terminate(ProcessIdentity expected){

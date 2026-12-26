@@ -65,32 +65,37 @@ public sealed class GitHubTransfer {
         public T Value;
         public Exception Error;
     }
-    IList<ProbeResult<T>> ProbeMirrors<T>(string original,string custom,Func<string,CancellationToken,T> probe){
-        if(!options.githubMirrorEnabled||!IsGitHub(original))return new ProbeResult<T>[0];
+    IEnumerable<ProbeResult<T>> ProbeMirrors<T>(string original,string custom,Func<string,CancellationToken,T> probe){
+        if(!options.githubMirrorEnabled||!IsGitHub(original))yield break;
         var urls=Mirrors.Select(prefix=>prefix+original).Where(url=>!String.Equals(url,custom,StringComparison.OrdinalIgnoreCase)).ToArray();
-        if(urls.Length==0)return new ProbeResult<T>[0];
+        if(urls.Length==0)yield break;
         Write("并行检测 "+urls.Length+" 个内置 GitHub 镜像（最多 8 秒）。");
-        using(var cancel=new CancellationTokenSource()){
+        using(var cancel=new CancellationTokenSource(ProbeTimeout)){
             var token=cancel.Token;
+            var deadline=Stopwatch.StartNew();
             var tasks=urls.Select(url=>Task.Factory.StartNew(()=>{
                 var result=new ProbeResult<T>{Url=url};
                 var elapsed=Stopwatch.StartNew();
                 try{result.Value=probe(url,token);result.Latency=elapsed.Elapsed;}
                 catch(Exception ex){result.Error=ex;}
                 return result;
-            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToArray();
-            Task.WaitAll(tasks,ProbeTimeout);
-            // Take the completed results before cancellation can change task state.
-            var complete=new List<ProbeResult<T>>();
-            for(int i=0;i<tasks.Length;i++){
-                if(tasks[i].Status==TaskStatus.RanToCompletion)complete.Add(tasks[i].Result);
-                else Write("镜像检测超时："+new Uri(urls[i]).Host);
-            }
-            cancel.Cancel();
-            foreach(var result in complete.Where(x=>x.Error!=null))
-                Write("镜像不可用："+new Uri(result.Url).Host+" · "+Failure(result.Error));
-            return complete.Where(x=>x.Error==null&&x.Latency.TotalMilliseconds<=ProbeTimeout)
-                .OrderBy(x=>x.Latency).ToArray();
+            },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default)).ToList();
+            try{
+                // Validate on the caller's thread. Only wait for another probe if this candidate fails.
+                while(tasks.Count>0){
+                    var left=(int)Math.Max(0,ProbeTimeout-deadline.ElapsedMilliseconds);
+                    if(Task.WaitAny(tasks.ToArray(),left)<0){
+                        Write("镜像检测超时："+tasks.Count+" 个站点未响应。");
+                        yield break;
+                    }
+                    foreach(var task in tasks.Where(t=>t.IsCompleted).OrderBy(t=>t.Result.Latency).ToArray()){
+                        tasks.Remove(task);
+                        var result=task.Result;
+                        if(result.Error!=null)Write("镜像不可用："+new Uri(result.Url).Host+" · "+Failure(result.Error));
+                        else if(result.Latency.TotalMilliseconds<=ProbeTimeout)yield return result;
+                    }
+                }
+            }finally{cancel.Cancel();}
         }
     }
     static string Failure(Exception ex){
@@ -107,10 +112,10 @@ public sealed class GitHubTransfer {
     }
     internal string FetchOfficial(string original,Func<string,bool> validate,out string failure,out HttpStatusCode? status){
         failure=null;status=null;
-        Write("GitHub 请求：官方地址");
+        Write("正在获取更新信息（"+new Uri(original).Host+"）。");
         try{
             var value=ReadText(original);ValidateText(value,validate);
-            Write("GitHub 请求完成："+new Uri(original).Host);return value;
+            Write("已收到更新信息（"+new Uri(original).Host+"）。");return value;
         }catch(Exception ex){
             var web=ex as WebException;var response=web==null?null:web.Response as HttpWebResponse;
             if(response!=null)status=response.StatusCode;
@@ -120,6 +125,7 @@ public sealed class GitHubTransfer {
         }
     }
     internal string FetchMirrors(string original,Func<string,bool> validate,string last){
+        if(!IsGitHub(original))throw new IOException("官方源请求未完成。"+last);
         var custom=CustomMirrorUrl(original);
         if(custom!=null){
             var host=new Uri(custom).Host;
@@ -139,12 +145,13 @@ public sealed class GitHubTransfer {
     }
     static void ValidateText(string value,Func<string,bool> validate){
         if(String.IsNullOrWhiteSpace(value)||LooksLikeHtml(value)||!validate(value))
-            throw new InvalidDataException("返回内容不是有效的 GitHub 数据。");
+            throw new InvalidDataException("返回内容不是有效的更新数据。");
     }
     public void Download(string original,string path,Action<string> validate){
-        Write("GitHub 下载：官方地址");
+        Write("正在从官方地址下载（"+new Uri(original).Host+"）。");
         var last=TryDownload(original,path,validate);
         if(last==null)return;
+        if(!IsGitHub(original))throw new IOException("官方源下载未完成。"+last);
         var custom=CustomMirrorUrl(original);
         if(custom!=null){
             Write("GitHub 下载：自定义镜像 "+new Uri(custom).Host);
@@ -166,7 +173,7 @@ public sealed class GitHubTransfer {
                 int count=reader.Read(prefix,0,prefix.Length);
                 if(LooksLikeHtml(new string(prefix,0,count)))throw new InvalidDataException("下载返回了网页，未作为文件使用。");
             }
-            validate(path);Write("GitHub 下载及校验完成："+new Uri(url).Host);return null;
+            validate(path);Write("下载及校验完成："+new Uri(url).Host);return null;
         }catch(Exception ex){
             if(ex is UnauthorizedAccessException||ex is FileNotFoundException||ex is DirectoryNotFoundException)throw new IOException("本地下载文件无法读取或写入，已停止本次下载："+ex.Message,ex);
             if(File.Exists(path))File.Delete(path);

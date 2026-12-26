@@ -40,7 +40,7 @@ async function join(core, entry) {
   return require(core).chromium.connect(entry.endpoint ?? entry.pipeName,{timeout:4000});
 }
 
-function chromeSessions() {
+function chromeSessions(only) {
   const daemon=path.join(process.env.LOCALAPPDATA,'ms-playwright','daemon');
   const configs=new Map();
   if(!fs.existsSync(daemon))return configs;
@@ -50,11 +50,12 @@ function chromeSessions() {
     for(const file of fs.readdirSync(root)) {
       if(!file.endsWith('.session'))continue;
       const name=path.basename(file,'.session');
-      if(configs.has(name)) { configs.set(name,null); continue; }
+      if(only && name!==only)continue;
       try {
         const info=JSON.parse(fs.readFileSync(path.join(root,file),'utf8'));
-        configs.set(name,info.name===name && info.attached===true &&
-          info.browser?.launchOptions?.channel==='chrome' ? info : null);
+        if(info?.name!==name || info.workspaceDir)continue;
+        if(!configs.has(name))configs.set(name,[]);
+        configs.get(name).push(info);
       } catch(e) {
         if(e.code!=='ENOENT' && !(e instanceof SyntaxError))throw e;
       }
@@ -70,10 +71,6 @@ function localAttachment(entry,core) {
     entry.browser.launchOptions && !Object.keys(entry.browser.launchOptions).length;
 }
 
-function sharedChrome(entries,core,configs=chromeSessions()) {
-  return entries.filter(e=>configs.get(e.title) && localAttachment(e,core)).map(e=>e.title);
-}
-
 // The CLI can still own the tab while its browser registration is being restored.
 function daemonMayBeActive(pipe) {
   if(!pipe?.startsWith('\\\\.\\pipe\\pw-'))return false;
@@ -86,20 +83,36 @@ function daemonMayBeActive(pipe) {
   });
 }
 
+// An unresolved account must not silently disappear from a cross-session lookup.
+async function sharedChrome(entries,core,only) {
+  const configs=chromeSessions(only);
+  const attached=entries.filter(e=>e.title!==recoveryName && (!only || e.title===only) && localAttachment(e,core));
+  const chrome=info=>info.attached===true && info.browser?.launchOptions?.channel==='chrome';
+  const available=[];
+  for(const entry of attached) {
+    const records=configs.get(entry.title);
+    if(!records)return {state:'session_lost',session:entry.title};
+    if(records.length>1)return {state:'ambiguous_session'};
+    if(chrome(records[0]))available.push(entry.title);
+  }
+  // During reconnect the browser and its CLI session can reappear in either order.
+  const registered=new Set(entries.map(e=>e.title));
+  for(const [name,records] of configs) {
+    if(registered.has(name))continue;
+    for(const info of records) {
+      if(chrome(info) && await daemonMayBeActive(info.socketPath))
+        return {state:'session_lost',session:name};
+    }
+  }
+  return {available};
+}
+
 // Discovery can look across attachments. A named operation never changes sessions.
 async function connect(core,options,url,dir,record) {
   const entries=await registry(core);
-  const configs=chromeSessions();
-  // During reconnect the browser and its CLI session can reappear in either order.
-  const pending=entries.find(e=>e.title!==recoveryName && !configs.has(e.title) &&
-    (!options.pinned || e.title===options.session) && localAttachment(e,core));
-  if(pending)return {state:'session_lost',session:pending.title};
-  for(const [name,info] of configs) {
-    if(!info || (options.pinned && name!==options.session))continue;
-    if(!entries.some(e=>e.title===name) && await daemonMayBeActive(info.socketPath))
-      return {state:'session_lost',session:name};
-  }
-  const names=new Set(sharedChrome(entries,core,configs));
+  const shared=await sharedChrome(entries,core,options.pinned && options.session);
+  if(shared.state)return shared;
+  const names=new Set(shared.available);
   names.add(recoveryName);
   const labels=options.pinned ? [options.session] : [...names];
   const previous=options.open && remembered(record).page;
@@ -223,8 +236,12 @@ async function attach(entry,args,start) {
     return;
   }
   const status=await exclusive('attach-'+name,async()=>{
-    const existing=(await registry(core)).filter(e=>e.title===name);
-    if(existing.length>1)return {state:'ambiguous_session'};
+    const entries=await registry(core);
+    const shared=await sharedChrome(entries,core,name);
+    if(shared.state)return shared;
+    const existing=entries.filter(e=>e.title===name);
+    if(existing.length && (existing.length>1 || !shared.available.includes(name)))
+      return {state:'ambiguous_session'};
     if(existing.length){
       const browser=await join(core,existing[0]);
       const pages=browser.contexts().flatMap(c=>c.pages()).length;
@@ -243,7 +260,7 @@ async function attach(entry,args,start) {
         try {
           const pages=owner.contexts().flatMap(c=>c.pages());
           if(pages.length===1 && await emptyBlank(pages[0]))
-            await remember(pages[0],pairedBlank(__dirname),'session');
+            remember(pages[0],pairedBlank(__dirname),null,await stamp(pages[0]));
         } finally {await owner.close();}
       }
     }
@@ -279,9 +296,9 @@ async function failedOpen(page) {
   return {state:'open_unconfirmed'};
 }
 
-async function finishOpen(page,url,record,via,target) {
+async function finishOpen(page,url,record,target) {
   if(!/^https?:/.test(page.url()))return failedOpen(page);
-  await remember(page,record,via,target);
+  remember(page,record,target,await stamp(page));
   return {state:requested(page,url)?'created':'redirected'};
 }
 
@@ -320,11 +337,8 @@ function remembered(file) {
   }
 }
 
-async function remember(page,file,via,target) {
-  const doc=await stamp(page);
-  const entry={doc};
-  if(via==='cdp')entry.target=target;
-  else entry.page=page._guid;
+function remember(page,file,target,doc) {
+  const entry=target ? {target,doc} : {page:page._guid,browser:page.context().browser()._guid,doc};
   fs.writeFileSync(file,JSON.stringify(entry));
 }
 
@@ -339,20 +353,25 @@ async function stillManaged(page,entry,via) {
 async function openChrome(core,dir,url,record,options) {
   return exclusive('attach-chrome',async waited=>{
     let entries=await registry(core);
-    const available=sharedChrome(entries,core);
+    const shared=await sharedChrome(entries,core,options.pinned && options.session);
+    if(shared.state)return shared;
+    const {available}=shared;
     if(!options.pinned && available.length>1)return {state:'ambiguous_session'};
     const label=options.pinned ? options.session : available[0] || 'chrome';
     const fresh=!available.includes(label);
+    const old=remembered(record);
     if(fresh) {
       if(options.pinned)return {state:'session_missing'};
       if(waited)return {state:'busy',executed:false};
       if(entries.some(e=>e.title==='chrome'))return {state:'check_existing_session'};
+      if((old.page || old.target) && !options['previous-closed'])return {state:'check_previous_tab'};
       const helper=path.join(dir,'CodexInitKit.PlaywrightConnect.exe');
       const result=require('node:child_process').spawnSync(helper,['--playwright-auto-connect','chrome'],
         {windowsHide:true,stdio:'ignore'});
       if(result.status!==0)return {state:result.status===2?'token_missing':'connection_failed'};
       entries=await registry(core);
-      if(!sharedChrome(entries,core).includes(label))return {state:'connection_unconfirmed'};
+      const paired=await sharedChrome(entries,core,label);
+      if(!paired.available?.includes(label))return {state:'connection_unconfirmed'};
     }
     const list=entries.filter(e=>e.title===label);
     if(list.length!==1)return {state:'ambiguous_session'};
@@ -364,8 +383,9 @@ async function openChrome(core,dir,url,record,options) {
       const contexts=browser.contexts();
       if(contexts.length!==1)return {state:'ambiguous_context'};
       const pages=contexts[0].pages();
-      const old=remembered(record);
       if(old.page && pages.some(p=>p._guid===old.page))return {state:'check_previous_tab'};
+      if(!options['previous-closed'] && (old.target || (old.browser && old.browser!==browser._guid)))
+        return {state:'check_previous_tab'};
 
       // Never recycle a user's blank tab. Only the extension pairing tab is eligible.
       let page;
@@ -387,15 +407,17 @@ async function openChrome(core,dir,url,record,options) {
       } catch {
         return await failedOpen(page);
       }
-      return {...await finishOpen(page,url,record,'session'),via:'session',session:label};
+      return {...await finishOpen(page,url,record),via:'session',session:label};
     } finally {await browser.close();}
   },3000);
 }
 
-async function create(browser, url, record) {
+async function create(browser, url, record, previousClosed) {
   if (browser.contexts().length !== 1) return {state:'ambiguous_context'};
+  const old=remembered(record);
+  if (old.page && !previousClosed) return {state:'check_previous_tab'};
   const admin = await browser.newBrowserCDPSession();
-  const previous=remembered(record).target;
+  const previous=old.target;
   if (previous) {
     const {targetInfos}=await admin.send('Target.getTargets');
     if (targetInfos.some(t=>t.targetId===previous)) return {state:'check_previous_tab'};
@@ -408,7 +430,7 @@ async function create(browser, url, record) {
   fs.writeFileSync(record,JSON.stringify({target:targetId}));
   try { await page.waitForURL(u=>u.href!=='about:blank',{waitUntil:'commit',timeout:15000}); }
   catch { return failedOpen(page); }
-  return finishOpen(page,url,record,'cdp',targetId);
+  return finishOpen(page,url,record,targetId);
 }
 
 async function identity(page) {
@@ -448,11 +470,13 @@ async function manage(core,dir,args,channel='chrome') {
   if(fs.existsSync(path.join(dir,'playwright-tabs-disabled')))return {state:'disabled'};
   const {positionals,values} = parseArgs({args,allowPositionals:true,options:{
     session:{type:'string'},recover:{type:'boolean'},
-    'session-only':{type:'boolean'},open:{type:'boolean'},close:{type:'boolean'},file:{type:'string'}
+    'session-only':{type:'boolean'},open:{type:'boolean'},'previous-closed':{type:'boolean'},
+    close:{type:'boolean'},file:{type:'string'}
   }});
   const url=new URL(positionals[0]);
   if(url.protocol!=='https:' || url.username || url.password || positionals.length!==1 ||
      values.session==='' || values.file==='' || (values['session-only'] && values.recover) ||
+     (values['previous-closed'] && !values.open) ||
      [values.open,values.close,values.file].filter(Boolean).length>1)
     throw new Error('Invalid tab command');
   values.pinned=values['session-only'] || !!(values.session && (values.open || values.file || values.close));
@@ -500,11 +524,13 @@ async function runTab(core,dir,url,channel,record,values) {
     if(!tabs.length) {
       if(via!=='cdp')return {state:'not_in_session',via};
       if(!values.open)return {state:'not_found',via};
-      return {...await create(browser,url,record),via,session};
+      return {...await create(browser,url,record,values['previous-closed']),via,session};
     }
     const page=tabs[0];
     if((connection.page && connection.page!==page) || !requested(page,url))return {state:'page_changed'};
     if(values.close)return {...await closeManaged(page,record,via,url),via};
+    // An observed user tab can prevent a duplicate after disconnect, but never authorize a close.
+    if(!fs.existsSync(record))remember(page,record,via==='cdp'?await identity(page):null);
     if(values.file) {
       const task=require(path.resolve(values.file));
       if(!requested(page,url))return {state:'page_changed'};

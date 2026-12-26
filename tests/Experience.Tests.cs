@@ -149,6 +149,21 @@ internal static partial class NativeDesktopTests {
             }finally{w.Close();}
         });
         Check("初始化日志与后续操作独立",()=>{var w=TestWindow();try{string one=Path.Combine(root,"history-one.log"),two=Path.Combine(root,"history-two.log");System.IO.File.WriteAllText(one,"初始化专属日志\n");System.IO.File.WriteAllText(two,"连接检查专属日志\n");UiCall(w,"BeginRecord","one","初始化",one,true);UiSet(w,"lastLog",one);UiCall(w,"ReadLog");UiCall(w,"FinishRecord","complete","初始化完成");UiCall(w,"BeginRecord","two","连接检查",two,false);UiSet(w,"lastLog",two);UiCall(w,"ReadLog");UiSet(w,"wizard",2);UiCall(w,"Navigate","初始化");Assert(((TextBox)UiGet(w,"log")).Text.Contains("初始化专属日志")&&!((TextBox)UiGet(w,"log")).Text.Contains("连接检查专属日志"),"initialization lost log");UiCall(w,"Navigate","日志");Assert(((TextBox)UiGet(w,"log")).Text.Contains("连接检查专属日志"),"latest log missing");var picker=InitializationFlowTests.Descendants<ComboBox>((DependencyObject)w.Content).Single();picker.SelectedItem=picker.Items.Cast<OperationRecord>().Single(x=>x.id=="one");Assert(((TextBox)UiGet(w,"log")).Text.Contains("初始化专属日志")&&((string)UiCall(w,"FeedbackText")).Contains("初始化"),"history selection or feedback lost");}finally{w.Close();}});
+        Check("历史日志复用已有记录并发现新文件",()=>{
+            var folder=Path.Combine(root,"history-refresh");Directory.CreateDirectory(folder);
+            var path=Path.Combine(folder,"first.log");
+            var record=OperationRecord.Create("first","第一次检查",path);
+            System.IO.File.WriteAllText(path,"one");record.Save();
+            var known=new Dictionary<string,OperationRecord>();
+            var first=OperationRecord.History(folder,known).Single();
+            first.ShowRaw=true;
+            using(System.IO.File.Open(Path.ChangeExtension(path,"operation.json"),FileMode.Open,FileAccess.Read,FileShare.None)){
+                System.IO.File.WriteAllText(Path.Combine(folder,"next.log"),"two");
+                System.IO.File.WriteAllText(Path.Combine(folder,"first.zh-CN.log"),"translation");
+                var refreshed=OperationRecord.History(folder,known);
+                Assert(refreshed.Count==2&&refreshed.Contains(first)&&first.ShowRaw&&refreshed.Any(x=>x.id=="next"),"History was reread or new entries were missed");
+            }
+        });
         Check("操作记录持久化且旧日志仍可查看",()=>{var folder=Path.Combine(root,"operation-history");Directory.CreateDirectory(folder);var path=Path.Combine(folder,"operation.log");System.IO.File.WriteAllText(path,"raw fixture");var record=OperationRecord.Create("fixture","隔离测试",path);record.state="partial";record.Save();System.IO.File.WriteAllText(Path.Combine(folder,"legacy.log"),"legacy");var history=OperationRecord.History(folder);Assert(history.Count==2&&history.Single(x=>x.id=="fixture").state=="partial"&&history.Any(x=>x.title.StartsWith("历史日志")),"record compatibility");Assert(!System.IO.File.ReadAllText(Path.ChangeExtension(path,"operation.json")).Contains("proxyHost"),"options leaked to metadata");});
         Check("清除日志移除历史和当前内容，并保留初始化选项",()=>{
             var local=Path.Combine(root,"clear-logs");
@@ -181,6 +196,35 @@ internal static partial class NativeDesktopTests {
             }finally{w.Close();}
         });
         Check("缺少最终摘要仍能重试未确认步骤",()=>{var w=TestWindow();try{var p=(InitializationProgress)UiGet(w,"initializationProgress");p.Reset(Settings(),true);p.Apply(new Dictionary<string,object>{{"stageId","preflight"},{"state","complete"}});p.Apply(new Dictionary<string,object>{{"stageId","desktop"},{"state","complete"}});p.Apply(new Dictionary<string,object>{{"stageId","base"},{"state","running"}});UiCall(w,"RecoverInitializationResult",1,"模拟后台中断",false);var retry=(string[])UiGet(w,"incompleteInitializationStages");Assert(retry.Contains("base")&&!retry.Contains("desktop")&&p.Stages.Single(x=>x.Id=="base").State=="uncertain","retry recovery missing");}finally{w.Close();}});
+        Check("只读检查返回实际程序、启动时间和用户",()=>{
+            var f=new Fixture();
+            var app=new OfficialDesktop{Install=Path.GetDirectoryName(Core.Exe)};
+            using(var process=System.Diagnostics.Process.GetCurrentProcess()){
+                var users=new WindowsNativeProcesses().RuntimeUsers(f.P,app);
+                var entry=users.Single(x=>x.Id==process.Id);
+                Assert(entry.SessionId==process.SessionId&&entry.Owner==Core.Sid&&
+                    entry.Started/10==process.StartTime.ToUniversalTime().Ticks/10&&
+                    String.Equals(entry.Path,NativeJunction.Resolve(Core.Exe),StringComparison.OrdinalIgnoreCase),"Runtime process identity did not match the running executable");
+            }
+        });
+        Check("当前入口与仍在使用的旧版本分别保护",()=>{
+            var f=new Fixture();
+            var cli=f.Component();
+            var first=Path.Combine(cli.Standalone,"releases","first");
+            var second=Path.Combine(cli.Standalone,"releases","second");
+            MakePackage(first);
+            MakePackage(second);
+            NativeJunction.Create(cli.Current,second);
+            f.Process.Entries.Add(new ProcessIdentity{Id=33,Started=700,Name="codex",Path=Path.Combine(first,"bin","codex.exe")});
+            var entries=NativeDesktopState.Entries(f.P,f.Services);
+            Assert(entries.Count==2&&entries.All(x=>(bool)x["protected"]),"Running and selected releases must both be protected");
+            f.Process.Entries[0].Path=Path.Combine(cli.Current,"bin","codex.exe");
+            entries=NativeDesktopState.Entries(f.P,f.Services);
+            Assert(entries.All(x=>(bool)x["protected"]),"A stale current alias cannot prove the old CLI has exited");
+            f.Process.Entries.Clear();
+            entries=NativeDesktopState.Entries(f.P,f.Services);
+            Assert(!(bool)entries.Single(x=>(string)x["path"]==first)["protected"]&&(bool)entries.Single(x=>(string)x["path"]==second)["protected"],"Release usage did not refresh after exit");
+        });
         Check("运行中的旧CLI缓存被保护",()=>{var f=new Fixture();var old=Path.Combine(f.P.Home,"packages","standalone","releases","old");MakePackage(old);f.Process.Entries.Add(new ProcessIdentity{Id=33,Started=700,Name="codex",Path=Path.Combine(old,"bin","codex.exe")});var entry=NativeDesktopState.Entries(f.P,f.Services).Single(x=>(string)x["path"]==old);Assert((bool)entry["protected"]&&((string)entry["detail"]).Contains("运行中"),"running CLI removable");});
         Check("缺失实际文件的初始化备份不可恢复",()=>{var f=new Fixture();var session=NativeSession.Create(f.P,f.Registry,true);NativeFile.Delete(Path.Combine(session.root,"Backups","config.toml"));var entry=NativeDesktopState.Entries(f.P,f.Services).Single(x=>(string)x["path"]==session.root);Assert(!(bool)entry["available"],"incomplete backup available");});
 

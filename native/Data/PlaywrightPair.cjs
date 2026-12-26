@@ -27,6 +27,8 @@ async function pair() {
   if (!['chrome', 'msedge'].includes(browser) || !/^[a-z][a-z0-9-]{0,70}$/.test(session))
     return 1;
   const managed = browser === 'chrome' && !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled'));
+  // The CLI treats a caller's .playwright directory as a private workspace.
+  if (managed && mode === 'connect') process.chdir(__dirname);
   const { parseArgs, program } = loadPairingProgram(packageEntry, managed && mode === 'connect');
   const run = (args) => program({ args: parseArgs([...args, '--session=' + session, '--json']) });
   try {

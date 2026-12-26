@@ -135,15 +135,14 @@ internal sealed class NativeBrowserTools {
         return File.Exists(paths.PlaywrightSkill)&&NativeData.Read(paths.PlaywrightSkill).Contains(SkillMarker);
     }
 
-    internal bool PlaywrightRulesNeedUpdate(){
-        return PlaywrightInstallation()==BrowserToolInstallation.Managed
-            &&(NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
-                ||!File.Exists(PlaywrightConnectHelper)||!File.Exists(PlaywrightPairScript)
-                ||!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=NativeData.Resource("PlaywrightWindowMode.cjs")
-                ||!File.Exists(TabScript)||NativeData.Read(TabScript)!=NativeData.Resource("PlaywrightTabs.cjs")
-                ||NativeData.Read(PlaywrightPairScript)!=NativeData.Resource("PlaywrightPair.cjs")
-                ||!NativeData.Read(PlaywrightLauncher).Contains("managedChromeAttach")
-                ||!NativeData.Read(PlaywrightLauncher).Contains("playwright-window-mode.cjs"));
+    internal bool PlaywrightRulesNeedUpdate(BrowserToolInstallation? installation=null){
+        if((installation??PlaywrightInstallation())!=BrowserToolInstallation.Managed)return false;
+        return NativeData.Read(paths.PlaywrightSkill)!=PlaywrightSkill()
+            ||!File.Exists(PlaywrightConnectHelper)||!File.Exists(PlaywrightPairScript)
+            ||!File.Exists(PlaywrightWindowScript)||NativeData.Read(PlaywrightWindowScript)!=NativeData.Resource("PlaywrightWindowMode.cjs")
+            ||!File.Exists(TabScript)||NativeData.Read(TabScript)!=NativeData.Resource("PlaywrightTabs.cjs")
+            ||NativeData.Read(PlaywrightPairScript)!=NativeData.Resource("PlaywrightPair.cjs")
+            ||NativeData.Read(PlaywrightLauncher)!=PlaywrightLauncherText(PackageEntry(PlaywrightPackage,PlaywrightVersion,PlaywrightBin));
     }
 
     bool OwnChromeCommand(string command){
@@ -151,19 +150,8 @@ internal sealed class NativeBrowserTools {
             &&Path.GetFileName(command).Equals("node.exe",StringComparison.OrdinalIgnoreCase)&&NativeData.Inside(command,root);
     }
 
-    internal string InstallPlaywright(Action beforeWrite){
-        var existing=PlaywrightInstallation();
-        if(existing==BrowserToolInstallation.External)return "Playwright CLI 由其他方式安装，保留现有设置。";
-        if(existing==BrowserToolInstallation.Managed&&!PlaywrightRulesNeedUpdate())return "Playwright CLI 已安装，浏览器使用规则已是最新。";
-        var skill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
-        if(skill!=null&&!skill.Contains(SkillMarker))throw new IOException("已有同名 Playwright 技能。请检查该技能后重试，本工具保留了原文件。");
-        var entry=InstallPackage(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
-        RunNode("Playwright CLI 版本检查",new[]{entry,"--version"},DownloadEnvironment(),20000);
-        PreparePairScript();
-        var helperBytes=File.ReadAllBytes(paths.Self??Core.Exe);
-        if(!File.Exists(PlaywrightConnectHelper)||!File.ReadAllBytes(PlaywrightConnectHelper).SequenceEqual(helperBytes))
-            NativeData.WriteBytes(PlaywrightConnectHelper,helperBytes);
-        var launcher="const path = require('node:path');\n"+
+    static string PlaywrightLauncherText(string entry){
+        return "const path = require('node:path');\n"+
             "const fs = require('node:fs');\n"+
             "let preferred;\n"+
             "try {\n"+
@@ -210,6 +198,21 @@ internal sealed class NativeBrowserTools {
             "}\n"+
             "require('./playwright-window-mode.cjs').enableFor("+NativeData.Json.Serialize(entry)+");\n"+
             "require("+NativeData.Json.Serialize(entry)+");\n}\n";
+    }
+
+    internal string InstallPlaywright(Action beforeWrite){
+        var existing=PlaywrightInstallation();
+        if(existing==BrowserToolInstallation.External)return "Playwright CLI 由其他方式安装，保留现有设置。";
+        if(existing==BrowserToolInstallation.Managed&&!PlaywrightRulesNeedUpdate(existing))return "Playwright CLI 已安装，浏览器使用规则已是最新。";
+        var skill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
+        if(skill!=null&&!skill.Contains(SkillMarker))throw new IOException("已有同名 Playwright 技能。请检查该技能后重试，本工具保留了原文件。");
+        var entry=InstallPackage(PlaywrightPackage,PlaywrightVersion,PlaywrightBin);
+        RunNode("Playwright CLI 版本检查",new[]{entry,"--version"},DownloadEnvironment(),20000);
+        PreparePairScript();
+        var helperBytes=File.ReadAllBytes(paths.Self??Core.Exe);
+        if(!File.Exists(PlaywrightConnectHelper)||!File.ReadAllBytes(PlaywrightConnectHelper).SequenceEqual(helperBytes))
+            NativeData.WriteBytes(PlaywrightConnectHelper,helperBytes);
+        var launcher=PlaywrightLauncherText(entry);
         var expected=PlaywrightSkill();
         var currentSkill=File.Exists(paths.PlaywrightSkill)?NativeData.Read(paths.PlaywrightSkill):null;
         if(currentSkill!=skill)throw new IOException("操作期间 Playwright 技能发生变化，已保留现有修改，请重试。");
@@ -221,10 +224,8 @@ internal sealed class NativeBrowserTools {
             NativeData.Write(PlaywrightWindowScript,windowScript);
         if(!File.Exists(PlaywrightLauncher)||NativeData.Read(PlaywrightLauncher)!=launcher)
             NativeData.Write(PlaywrightLauncher,launcher);
-        if(skill!=expected){
-            NativeData.Write(paths.PlaywrightSkill,expected);
-            IntegrationChanged=true;
-        }
+        if(skill!=expected)NativeData.Write(paths.PlaywrightSkill,expected);
+        IntegrationChanged=true;
         return existing==BrowserToolInstallation.Managed?"已更新 Playwright CLI 的浏览器使用规则。"
             :"Playwright CLI "+PlaywrightVersion+" 和浏览器使用规则已准备。";
     }

@@ -82,8 +82,7 @@ public partial class MainWindow {
         if(preview&&InspectBrowserTools==null)return;
         var tools=BrowserToolInspector();
         playwrightInstallation=ReadInstallation(tools.PlaywrightInstallation,"Playwright CLI");
-        playwrightRulesPending=playwrightInstallation==BrowserToolInstallation.Managed
-            &&tools.PlaywrightRulesNeedUpdate();
+        playwrightRulesPending=tools.PlaywrightRulesNeedUpdate(playwrightInstallation);
         chromeInstallation=ReadInstallation(tools.ChromeInstallation,"Chrome DevTools MCP");
     }
 

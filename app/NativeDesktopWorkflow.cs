@@ -32,16 +32,51 @@ internal sealed class NativeDesktopWorkflow {
     internal static bool Handles(string op){return op=="initialize"||op=="initialize-preflight"||op=="status"||op=="proxy"||op=="cua-check"||op=="cua-repair"||op=="init-rollback"||op=="rollback-selected"||op=="rollback-delete-all"||op=="desktop-update"||op=="official-cli-update"||op=="guard-install"||op=="guard-update"||op==OfficialCliAutoUpdate.Operation||op=="browser-repair"||op=="browser-check"||NativeBrowserTools.IsRemoval(op)||op==NativeBrowserTools.InstallFirefoxOperation;}
     internal static NativeOptions Options(Dictionary<string,object> source,int port){var s=Core.NormalizeOptions(source);if((bool)s["remoteRelay"] && port==0)throw new ArgumentException("开启远控转发需要先选择代理端口。");return new NativeOptions{Confirm=true,DesktopProfile=true,ChildAutoAssign=(bool)s["childAutoAssign"],Folder=(bool)s["folderManagement"],CredentialManagement=(bool)s["credentialManagement"],Subagents=(bool)s["subagents"],MaxConcurrentSubagents=(long)s["maxConcurrentSubagents"],Cua=(bool)s["cuaRepair"],AntiOverDefense=(bool)s["antiOverDefense"],WorkJournal=(bool)s["workJournal"],CommandLineFirst=(bool)s["commandLineFirst"],OpenSourceReference=(bool)s["openSourceReference"],Memories=(bool)s["memories"],Proxy=port>0,ProxyPort=port,ProxyHost=Core.Value(s,"proxyHost",Core.DefaultProxyHost),ParentModel=(string)s["parentModel"],ParentEffort=(string)s["parentEffort"],ChildModel=(string)s["childModel"],ChildEffort=(string)s["childEffort"],AllowClose=(bool)s["allowCloseRunningApp"],ApprovedProcesses=Core.Value(s,"closeApprovedProcesses","").Split(new[]{','},StringSplitOptions.RemoveEmptyEntries)};}
     static bool NeedsDesktop(string retry){return retry.Length==0||retry.Split(',').Any(id=>id=="desktop"||id=="base"||id=="guard"||id=="cli"||id=="browser");}
-    internal static object Preflight(NativePaths p,NativeServices s,NativeOptions options=null,Dictionary<string,object> settings=null,Func<OfficialDesktop,bool> updatePending=null){OfficialDesktop app=null;try{app=s.Desktop.Discover();}catch(FileNotFoundException){}var running=s.Processes.List(p,app);var reasons=new List<string>();var retry=settings==null?"":Core.Value(settings,"retryStages","");
+    static bool IndependentRetry(string retry){
+        return retry.Length>0&&retry.Split(',').All(id=>id=="relay"||id==OfficialCliAutoUpdate.Operation||
+            id==NativeBrowserTools.PlaywrightStage||id==NativeBrowserTools.ChromeDevToolsStage);
+    }
+    internal static object Preflight(NativePaths p,NativeServices s,NativeOptions options=null,Dictionary<string,object> settings=null,Func<OfficialDesktop,bool> updatePending=null){
+        var retry=settings==null?"":Core.Value(settings,"retryStages","");
+        if(IndependentRetry(retry))
+            return new{processes=new object[0],requiresClose=false,reasons=new string[0]};
+        OfficialDesktop app=null;
+        try{app=s.Desktop.Discover();}catch(FileNotFoundException){}
+        var running=s.Processes.List(p,app);
         if(app!=null&&NeedsDesktop(retry)&&(updatePending??NativePackageHealth.UpdatePending)(app))
             return new{processes=new object[0],runningCount=running.Count,requiresClose=false,reasons=new string[0],desktopUpdatePending=true};
-        if(options!=null&&app!=null){Func<string,bool> selected=id=>retry.Length==0||retry.Split(',').Contains(id);if(retry.Length>0&&running.Count>0){var updates=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);Action<string,Func<bool>,string> checkUpdate=(name,check,reason)=>{try{if(check())reasons.Add(reason);}catch(Exception ex){s.Log(name+"更新预检未完成："+ex.Message+"；该项将在执行阶段报告结果，其他项目可继续。");}};if(selected("official")&&(bool)settings["officialCliUpdate"])checkUpdate("独立 CLI",()=>updates.OfficialUpdateRequired(false),"独立 CLI 需要替换当前入口；退出 Codex 后才能完成更新。");if(selected("guard"))checkUpdate("启动保护",()=>updates.OfficialUpdateRequired(true),"启动保护缺少可用的独立 CLI；需要先退出 Codex 准备组件。");}if(selected("base"))new NativeDesktopReconcile(p,s,options).Configuration();bool checkCua=selected("base")&&options.Cua;
+
+        var reasons=new List<string>();
+        var ids=retry.Split(',');
+        Func<string,bool> selected=id=>retry.Length==0||ids.Contains(id);
+        if(options!=null&&app!=null&&selected("base"))new NativeDesktopReconcile(p,s,options).Configuration();
+        // The execution stage always verifies components. This pass only explains a required shutdown.
+        if(running.Count>0&&options!=null&&app!=null){
+            if(retry.Length>0){
+                var updates=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);
+                Action<string,Func<bool>,string> checkUpdate=(name,check,reason)=>{
+                    try{if(check())reasons.Add(reason);}
+                    catch(Exception ex){s.Log(name+"更新预检未完成："+ex.Message+"；该项将在执行阶段报告结果，其他项目可继续。");}
+                };
+                if(selected("official")&&(bool)settings["officialCliUpdate"])checkUpdate("独立 CLI",()=>updates.OfficialUpdateRequired(false),"独立 CLI 需要替换当前入口；退出 Codex 后才能完成更新。");
+                if(selected("guard"))checkUpdate("启动保护",()=>updates.OfficialUpdateRequired(true),"启动保护缺少可用的独立 CLI；需要先退出 Codex 准备组件。");
+            }
+            bool checkCua=selected("base")&&options.Cua;
             bool checkBrowser=selected("browser")&&settings!=null&&(bool)settings["browserRepair"];
             if((checkCua||checkBrowser)&&new NativeDesktopBrowser(p,s,s.Log).RequiresChange()){
                 if(checkCua)reasons.Add("电脑操作组件需要替换；所有正在运行的 Codex 对话会被中断。");
                 if(checkBrowser)reasons.Add("浏览器入口需要替换；必须退出 Codex 才能安全写入。");
             }
-            if(selected("cli")&&settings!=null&&Core.Value(settings,"cliMode","auto")!="auto"){var c=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);if(c.DetectCli()!=Core.Value(settings,"cliMode","auto"))reasons.Add("CLI 模式需要切换；退出后才能核对新模式。");}}if(options!=null&&settings!=null&&Core.Value(settings,"retryStages","").Length==0&&running.Count>0)reasons.Insert(0,"完整初始化将先关闭 Codex，再检查并准备配置；会中断此桌面实例中的其他对话，请先保存工作。");return new{processes=(reasons.Count>0?running:new List<ProcessIdentity>()).Select(x=>new{Id=x.Id,Started=x.Started,Name=x.Name,Path=x.Path}).ToArray(),runningCount=running.Count,requiresClose=reasons.Count>0,reasons=reasons.ToArray()};}
+            if(selected("cli")&&settings!=null&&Core.Value(settings,"cliMode","auto")!="auto"){
+                var c=new NativeDesktopComponents(p,s,settings,options.Proxy?options.ProxyPort:0,s.Log);
+                if(c.DetectCli()!=Core.Value(settings,"cliMode","auto"))reasons.Add("CLI 模式需要切换；退出后才能核对新模式。");
+            }
+        }
+        if(options!=null&&settings!=null&&retry.Length==0&&running.Count>0)
+            reasons.Insert(0,"完整初始化将先关闭 Codex，再检查并准备配置；会中断此桌面实例中的其他对话，请先保存工作。");
+        return new{processes=(reasons.Count>0?running:new List<ProcessIdentity>()).Select(x=>new{Id=x.Id,Started=x.Started,Name=x.Name,Path=x.Path}).ToArray(),
+            runningCount=running.Count,requiresClose=reasons.Count>0,reasons=reasons.ToArray()};
+    }
     internal int Run(NativeOptions options,bool guard,Action proxySaved=null){
         var stages=new List<DesktopStageResult>();stages.Add(Stage("base","检查配置、目录及电脑操作"));if((bool)settings["remoteRelay"])stages.Add(Stage("relay","开启远控转发"));if((bool)settings["officialCliUpdate"])stages.Add(Stage("official","更新官方独立 CLI"));if(guard)stages.Add(Stage("guard","安装启动保护"));stages.Add(Stage("cli","应用所选 CLI"));if((bool)settings["browserRepair"])stages.Add(Stage("browser","浏览器组件检查"));
         stages.Insert(stages.FindIndex(x=>x.stageId=="cli"),Stage(OfficialCliAutoUpdate.Operation,OfficialCliAutoUpdate.Label));
@@ -66,7 +101,11 @@ internal sealed class NativeDesktopWorkflow {
         NativeCuaResult verifiedCua=null;
         try{
             Progress("preflight","前置检查","running","正在核对应用状态与所选 CLI",1,total);
-            OfficialDesktop app=null;try{app=services.Desktop.Discover();}catch(FileNotFoundException){}
+            var independent=IndependentRetry(retry);
+            OfficialDesktop app=null;
+            if(!independent){
+                try{app=services.Desktop.Discover();}catch(FileNotFoundException){}
+            }
             desktopUpdatePending=app!=null&&NeedsDesktop(retry)&&updatePending(app);
             bool deferDesktop=desktopUpdatePending||settings.ContainsKey("deferDesktopComponents");
             bool desktopComponentsDeferred=deferDesktop;
@@ -80,11 +119,14 @@ internal sealed class NativeDesktopWorkflow {
             };
             if(deferDesktop)emit("本次继续保存独立配置，桌面组件可在更新后重试。");
             else{
-                if(options.AllowClose)NativeProcessWorkflow.EnsureStopped(paths,app,services.Processes,true,options.ApprovedProcesses,emit);
+                if(!independent&&options.AllowClose)NativeProcessWorkflow.EnsureStopped(paths,app,services.Processes,true,options.ApprovedProcesses,emit);
                 if(retry.Length==0&&services.Processes.List(paths,app).Count>0)throw new InvalidOperationException("完整初始化开始前需要确认关闭 Codex；应用仍在运行或已重新启动，配置尚未修改。请返回确认页重试。");
             }
             mode=Core.Value(settings,"cliMode","auto");if(!deferDesktop&&mode=="auto"&&retry.Length==0){mode=components.DetectCli();if(mode!="desktop-native"&&mode!="official-standalone")throw new InvalidOperationException("无法确认当前 CLI 类型，请在初始化中手动选择后再开始。");emit("初始化前保存的 CLI 选择："+Label(mode)+"；本次自动沿用，当前实例未核验。");}
-            foreach(var name in new[]{"CODEX_CLI_PATH","CODEX_CODE_MODE_HOST_PATH"})before[name]=services.Registry.Get(name);components.CaptureSelection();
+            if(!independent){
+                foreach(var name in new[]{"CODEX_CLI_PATH","CODEX_CODE_MODE_HOST_PATH"})before[name]=services.Registry.Get(name);
+                components.CaptureSelection();
+            }
             Progress("preflight","前置检查","complete","应用状态与 CLI 选择检查完成",1,total);
             for(int i=0;i<stages.Count;i++){
                 var stage=stages[i];Progress(stage.stageId,stage.name,"running",stage.name,i+2,total);

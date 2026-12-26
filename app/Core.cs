@@ -17,7 +17,7 @@ using System.Net.Sockets;
 
 namespace CodexKit {
 public static class Core {
-public const string Version = "2.5.4";
+public const string Version = "2.5.5";
     public const string Repository = "BerryFuwawa/codex-init-kit";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInitKit", "Desktop");
     public static string NetworkSettingsPath {get{return Path.Combine(Root,"network.json");}}
@@ -286,6 +286,7 @@ public const string Version = "2.5.4";
         string commitFailure,mainFailure=null;
         HttpStatusCode? status,mainStatus;
         var commit=transfer.FetchOfficial(commitUrl,validCommit,out commitFailure,out status);
+        bool officialCommit=commit!=null;
         bool tryMainFirst=status==HttpStatusCode.Forbidden||(int?)status==429;
         if(tryMainFirst){
             if(writeLog!=null)writeLog("GitHub 提交接口返回 HTTP "+(int)status+"，先读取官方更新清单。");
@@ -301,7 +302,21 @@ public const string Version = "2.5.4";
             }
         }
         var reference=Value(ReadJson(commit),"sha","");
-        transfer.Fetch(rawRoot+reference+"/desktop-update.json",validManifest);
+        var rawUrl=rawRoot+reference+"/desktop-update.json";
+        string rawFailure;
+        if(transfer.FetchOfficial(rawUrl,validManifest,out rawFailure,out status)!=null)return manifest;
+        if(officialCommit){
+            // Keep the same revision when the raw file service is unavailable.
+            var contents="https://api.github.com/repos/"+Repository+"/contents/desktop-update.json?ref="+reference;
+            if(writeLog!=null)writeLog("正在通过 GitHub 文件接口读取同一版本的更新清单。");
+            string failure;
+            if(transfer.FetchOfficial(contents,s=>{
+                var file=ReadJson(s);
+                return Value(file,"type","")=="file" && Value(file,"encoding","")=="base64" &&
+                    validManifest(Encoding.UTF8.GetString(Convert.FromBase64String(Value(file,"content",""))));
+            },out failure,out status)!=null)return manifest;
+        }
+        transfer.FetchMirrors(rawUrl,validManifest,rawFailure);
         return manifest;
     }
     public static Dictionary<string,object> ValidateUpdate(string json) {

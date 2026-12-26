@@ -6,9 +6,9 @@
 
 同一任务沿用现有会话和目标页。打开独立会话时把首选值传给 `open --browser`，例如 `open --browser=chrome`。保留用户的标签页及共享连接，仅对自己独占且不再使用的连接执行 `detach`。
 
-已有 Chrome 网页先用 `tab https://目标网址` 跨对话查找。站点首页按站点查找，具体网址须匹配路径、查询参数和片段。多页时先核对账号，用 `--session=名称 --session-only` 限定会话。ready 后用 `tab https://目标网址 --session=名称 --file=任务.cjs` 执行（`module.exports=async page=>...`）。同一页后续操作沿用已确认的会话名，免去重复查页。相邻的读取和核对尽量一次完成，每次操作前仍要核对账号和单据。同站点任务排队时只复查状态。busy、会话失联、页面变化或结果不明时先核实，不换账号、不重发。
+已有 Chrome 网页先用 `tab https://目标网址` 跨对话查找。站点首页按站点查找，具体网址须匹配路径、查询参数和片段。同名连接冲突或多页时先核对账号，用 `--session=名称 --session-only` 限定会话。ready 后用 `tab https://目标网址 --session=名称 --file=任务.cjs` 执行（`module.exports=async page=>...`）。同一页后续操作沿用已确认的会话名，免去重复查页。相邻的读取和核对尽量一次完成，每次操作前仍要核对账号和单据。同站点任务排队时只复查状态。busy、会话失联、页面变化或结果不明时先核实，不换账号、不重发。
 
-已有页不可见时保留原页，不要重开、反复配对或自动请求授权。仅用户已同意且启用 Chrome 远程调试时加 `--recover`，连接闲置 15 分钟释放。确认需要新网页时直接 `tab https://目标网址 --open`，不先配对或另开空白页。redirected 或 check_previous_tab 时检查原页登录状态。仅按要求用 `--close` 关闭助手创建、未经接手的无草稿页，返回 closed 才算关闭。disabled 沿用普通流程。
+已有页不可见时保留原页，不要重开、反复配对或自动请求授权。仅用户已同意且启用 Chrome 远程调试时加 `--recover`，连接闲置 15 分钟释放。确认需要新网页时直接 `tab https://目标网址 --open`，不先配对或另开空白页。redirected 时检查登录状态。check_previous_tab 表示原页可能仍在，只有确认原页已关闭才能用 `--open --previous-closed`。仅按要求用 `--close` 关闭助手创建、未经接手的无草稿页，返回 closed 才算关闭。disabled 沿用普通流程。
 
 需要使用 Edge 时，独立会话可用 `open --browser=msedge`。需要 Firefox 时，先在 Init Kit 的「浏览器设置」中确认下载 Playwright 专用 Firefox，再用 `open --browser=firefox`。
 

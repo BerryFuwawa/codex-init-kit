@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.4",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.4/CodexInitKit.exe",
-  "sha256": "b79eed8a44fd2a27cad771d29403d7802a8cbff25559d7979dc4b9f31848c698",
-  "notes": "加快 Chrome 网页查找，多个对话复用已有连接，减少重复授权和空白页。改善电脑唤醒后的连接恢复，账号或页面不匹配时暂停操作。"
+  "version": "2.5.5",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.5/CodexInitKit.exe",
+  "sha256": "74cee7a8ec9cade782cccfe4bd682b6f5e30469328826d16a511ecb21f8096a5",
+  "notes": "加快状态刷新、备份列表和历史日志加载。Chrome 断线后优先复用原连接，减少重复授权和空白页。账号不明确时暂停操作。缩短单项重试的等待时间，改善更新下载。"
 }

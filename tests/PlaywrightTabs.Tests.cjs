@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const net = require('node:net');
 const path = require('node:path');
-const {manage} = require('../native/Data/PlaywrightTabs.cjs');
+const {manage,attach} = require('../native/Data/PlaywrightTabs.cjs');
 
 async function testWake(dir, tab, order, action, page) {
   const registry = process.env.PWTEST_SERVER_REGISTRY;
@@ -30,6 +30,20 @@ async function testWake(dir, tab, order, action, page) {
     assert.equal((await tab(order,'--session=sales',action)).state,'session_lost');
     assert.equal(await page.evaluate(()=>window.calls),undefined);
     assert.equal((await tab(order,'--open')).state,'session_lost');
+    // The direct automatic pairing command must honor the same live daemon as tab --open.
+    const entry=path.resolve(process.argv[2],'../@playwright/cli/playwright-cli.js');
+    const log=console.log,exit=process.exitCode;
+    let message;
+    try {
+      console.log=value=>{message=JSON.parse(value);};
+      await attach(entry,['attach','--extension=chrome','--session=sales'],()=>assert.fail('paired twice'));
+      assert.equal(message.state,'session_lost');
+      assert.equal(process.exitCode,2);
+    } finally {console.log=log;process.exitCode=exit;}
+    const stale=path.join(dir,'ms-playwright/daemon/alternate/sales.session');
+    fs.writeFileSync(stale,JSON.stringify(config));
+    assert.equal((await tab(order,'--open')).state,'session_lost');
+    fs.unlinkSync(stale);
     assert.equal((await tab(order,'--close')).state,'session_lost');
     assert.equal((await tab(order,'--session=other','--session-only')).state,'session_missing');
     assert.equal(page.context().pages().length,1);
@@ -76,8 +90,24 @@ async function run(dir) {
       assert.equal(unknown.state,'session_lost');
       assert.equal(await page.evaluate(()=>window.calls),undefined);
       assert.equal((await tab(order,'--session=sales','--session-only')).state,'ready');
+      const alternate=path.join(dir,'ms-playwright/daemon/alternate');
+      fs.mkdirSync(alternate,{recursive:true});
+      const finance=JSON.stringify({name:'finance',attached:true,browser:{launchOptions:{channel:'chrome'}}});
+      fs.writeFileSync(path.join(daemon,'finance.session'),finance);
+      fs.writeFileSync(path.join(alternate,'finance.session'),finance);
+      assert.equal((await tab(order,action)).state,'ambiguous_session');
+      assert.equal((await tab(order,'--open')).state,'ambiguous_session');
+      assert.equal(await page.evaluate(()=>window.calls),undefined);
+      assert.equal((await tab(order,'--session=sales','--session-only')).state,'ready');
+      fs.unlinkSync(path.join(daemon,'finance.session'));
+      fs.unlinkSync(path.join(alternate,'finance.session'));
     } finally {await other.close();}
     await testWake(dir,tab,order,action,page);
+    const project=path.join(dir,'ms-playwright/daemon/alternate/sales.session');
+    fs.writeFileSync(project,JSON.stringify({name:'sales',workspaceDir:dir,attached:true,browser:{launchOptions:{channel:'chrome'}}}));
+    assert.equal((await tab(order)).state,'ready');
+    fs.unlinkSync(project);
+    await assert.rejects(()=>tab(order,'--previous-closed'),/Invalid tab command/);
     for (const other of [origin+'orders/2',order+'?id=2',order+'#2']) {
       assert.equal((await tab(other,action)).state,'page_changed');
       assert.equal((await tab(other,'--open')).state,'page_changed');
@@ -89,6 +119,8 @@ async function run(dir) {
     const resumed=await tab(order,action,'--session=sales');
     assert.equal(resumed.result,'/orders/1');
     assert.equal(resumed.session,'sales');
+    const seen=JSON.parse(fs.readFileSync(path.join(dir,'playwright-tab-work.test.id'),'utf8'));
+    assert.deepEqual(Object.keys(seen).sort(),['browser','page']);
     assert.equal((await tab(origin,'--close')).state,'not_managed');
     const results = await Promise.all([tab(order),tab(order)]);
     assert.deepEqual(results.map(r=>r.state),['ready','ready']);
@@ -123,7 +155,17 @@ async function run(dir) {
     assert.equal((await tab(site,'--open')).state,'created');
     assert.equal((await tab(site,'--close')).state,'closed');
     assert.equal(ctx.pages().length,1);
-    console.log('PASS: URL, session, wake, concurrent lookup, failed opens, sign-in, drafts, navigation and close');
+    const stale='https://detached.test/';
+    assert.equal((await tab(stale,'--open')).state,'created');
+    const draft=ctx.pages().find(p=>p.url()===stale);
+    await draft.locator('textarea').fill('keep');
+    await owner.close();
+    owner=null;
+    assert.equal((await tab(order,'--open')).state,'check_previous_tab');
+    assert.equal((await tab(stale,'--open')).state,'check_previous_tab');
+    assert.equal(await draft.locator('textarea').inputValue(),'keep');
+    assert.equal(ctx.pages().length,2);
+    console.log('PASS: URL, session scope, account conflicts, wake, concurrent lookup, failed opens, sign-in, drafts, navigation and close');
   } finally {
     if (recovery) await recovery.close();
     if (owner) await owner.close();

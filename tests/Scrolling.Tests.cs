@@ -82,16 +82,25 @@ public static class ScrollingTests {
         var popup=(Popup)picker.Template.FindName("PART_Popup",picker);
         picker.IsDropDownOpen=true;
         try{
-            Pump(150);
-            var inner=VisualChild<ScrollViewer>(popup.Child);
-            var bar=(ScrollBar)inner.Template.FindName("PART_VerticalScrollBar",inner);
+            var ready=System.Diagnostics.Stopwatch.StartNew();
+            ScrollViewer inner;
+            ScrollBar bar;
+            bool arranged;
+            do{
+                Pump(20);
+                inner=VisualChild<ScrollViewer>(popup.Child);
+                bar=inner==null||inner.Template==null?null:(ScrollBar)inner.Template.FindName("PART_VerticalScrollBar",inner);
+                arranged=bar!=null&&bar.IsVisible&&bar.IsArrangeValid&&bar.ActualHeight>0&&inner.ScrollableHeight>0;
+            }while(!arranged&&popup.IsOpen&&ready.ElapsedMilliseconds<1500);
+            Require(popup.IsOpen,"Log history popup closed before the scrollbar could be measured");
+            Require(arranged,"Long log history has no arranged scrollbar");
             bar.ApplyTemplate();
             var track=(Track)bar.Template.FindName("PART_Track",bar);
-            Require(inner.ScrollableHeight>0&&bar.IsVisible,"Long log history has no scrollbar");
             var slot=LayoutInformation.GetLayoutSlot(track.Thumb).Height;
             Require(slot>=23.5,"Log scrollbar allocated a clipped thumb of "+slot+" DIPs");
             inner.ScrollToBottom();
-            Pump(60);
+            ready.Restart();
+            while(Math.Abs(inner.VerticalOffset-inner.ScrollableHeight)>=1&&ready.ElapsedMilliseconds<1500)Pump(20);
             Require(Math.Abs(inner.VerticalOffset-inner.ScrollableHeight)<1,"The last history entry is unreachable");
         }finally{picker.IsDropDownOpen=false;records.Clear();}
     }

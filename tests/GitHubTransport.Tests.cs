@@ -90,6 +90,27 @@ public static class GitHubTransportTests {
             denied.ProbeText=(url,token)=>{if(url.Contains("/commits/"))throw new IOException("Mirror API unavailable");return manifest;};
             Assert(Core.Value(Core.CheckUpdate(denied,messages.Add),"version","")=="2.2.10"&&calls.Count==4&&calls[1].StartsWith("https://raw.githubusercontent.com/")&&calls.Skip(2).All(url=>url.StartsWith(customPrefix)),"Raw mirror fallback repeated or skipped an official route");
         }
+        var pinned=new GitHubTransfer(new GitHubNetworkOptions{githubMirrorEnabled=false},0,"127.0.0.1",messages.Add);
+        var sha=new string('a',40);
+        var raw="https://raw.githubusercontent.com/"+Core.Repository+"/"+sha+"/desktop-update.json";
+        var contents="https://api.github.com/repos/"+Core.Repository+"/contents/desktop-update.json?ref="+sha;
+        var current=manifest;
+        pinned.ReadText=url=>{
+            calls.Add(url);
+            if(url==api)return Core.Json.Serialize(new {sha=sha});
+            if(url==contents)return Core.Json.Serialize(new {type="file",encoding="base64",content=Convert.ToBase64String(Encoding.UTF8.GetBytes(current),Base64FormattingOptions.InsertLineBreaks)});
+            throw new IOException("raw offline");
+        };
+        calls.Clear();
+        Assert(Core.Value(Core.CheckUpdate(pinned,null),"version","")=="2.2.10"&&calls.SequenceEqual(new[]{api,raw,contents}),"Fallback did not preserve the requested commit");
+        current=manifest.Replace(Core.Repository,"other/project");
+        rejected=false;
+        try{Core.CheckUpdate(pinned,null);}catch(IOException){rejected=true;}
+        Assert(rejected,"Contents API bypassed manifest validation");
+        calls.Clear();
+        pinned.ReadText=url=>{calls.Add(url);return url==api?Core.Json.Serialize(new {sha=sha}):manifest;};
+        Core.CheckUpdate(pinned,null);
+        Assert(calls.SequenceEqual(new[]{api,raw}),"A successful pinned manifest requested extra metadata");
         using(var release=new ManualResetEventSlim())using(var ended=new ManualResetEventSlim()){
             transfer.ProbeText=(url,token)=>{
                 if(url.StartsWith("https://ghfast.top/"))return "available";
@@ -99,7 +120,7 @@ public static class GitHubTransportTests {
                 throw new OperationCanceledException();
             };
             var timer=Stopwatch.StartNew();
-            Assert(transfer.Fetch(original,s=>s=="available")=="available"&&timer.ElapsedMilliseconds<12000&&ended.Wait(1000),"A slow mirror held the probe round open after cancellation");
+            Assert(transfer.Fetch(original,s=>s=="available")=="available"&&timer.ElapsedMilliseconds<3000&&ended.Wait(1000),"A slow mirror held the probe round open after cancellation");
         }
         foreach(var prefix in new[]{"http://example.com/","https://user:pass@example.com/","https://example.com/?token=secret","https://example.com/#fragment"}){rejected=false;try{GitHubNetworkOptions.NormalizePrefix(prefix);}catch(ArgumentException){rejected=true;}Assert(rejected,"Invalid mirror prefix accepted");}
         Assert(GitHubNetworkOptions.NormalizePrefix("https://example.com/path")=="https://example.com/path/","Custom path prefix was not preserved");
