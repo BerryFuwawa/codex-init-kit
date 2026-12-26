@@ -3,8 +3,8 @@ const path = require('node:path');
 const Module = require('node:module');
 
 // The bundled CLI normally snapshots the extension pairing page on attach.
-// Navigate the new tab away from that page before the session is exposed.
-function loadPairingProgram(packageEntry) {
+// Check that the managed Chrome session responds without navigating its active page.
+function loadPairingProgram(packageEntry, managed) {
   const programPath = require.resolve('playwright-core/lib/tools/cli-client/program', {
     paths: [path.dirname(packageEntry)],
   });
@@ -16,6 +16,7 @@ function loadPairingProgram(packageEntry) {
   program.filename = programPath;
   program.paths = Module._nodeModulePaths(path.dirname(programPath));
   program._compile(source.replace(snapshot,
+    managed ? 'const toolText = await runInSessionOrStop(newEntry, clientInfo, { _: ["tab-list"] }, output);' :
     'const toolText = await runInSessionOrStop(newEntry, clientInfo, { _: ["goto", "about:blank"] }, output);'
   ), programPath);
   return program.exports;
@@ -25,11 +26,12 @@ async function pair() {
   const [packageEntry, browser, session, mode] = process.argv.slice(2);
   if (!['chrome', 'msedge'].includes(browser) || !/^[a-z][a-z0-9-]{0,70}$/.test(session))
     return 1;
-  const { parseArgs, program } = loadPairingProgram(packageEntry);
+  const managed = browser === 'chrome' && !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled'));
+  const { parseArgs, program } = loadPairingProgram(packageEntry, managed && mode === 'connect');
   const run = (args) => program({ args: parseArgs([...args, '--session=' + session, '--json']) });
   try {
     const args = ['attach', '--extension=' + browser];
-    if (browser === 'chrome' && !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled')))
+    if (managed)
       args.push('--no-tab-group');
     await run(args);
     return process.exitCode || 0;
