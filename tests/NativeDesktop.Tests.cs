@@ -402,6 +402,10 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             Assert(tools.PlaywrightPreferredBrowser()=="","no preference should require an explicit choice");
             var tabFile=Path.Combine(paths.Home,"browser-tools","playwright-tabs.cjs");
             Assert(tools.ManageChromeTabs&&NativeData.Read(tabFile)==NativeData.Resource("PlaywrightTabs.cjs"),"missing Chrome tab helper");
+            var launcher=NativeData.Read(Path.Combine(paths.Home,"browser-tools","playwright-launcher.cjs"));
+            Assert(launcher.Contains("tabs.isChromeAttach")&&launcher.Contains("tabs.needsTarget")
+                &&NativeData.Read(Path.Combine(paths.Home,"browser-tools","playwright-pair.cjs")).Contains("--dns-result-order=ipv4first")
+                &&NativeData.Read(paths.PlaywrightSkill).Contains("--document="),"missing Chrome connection or document safeguards");
             tools.ManageChromeTabs=false;
             Assert(!new NativeBrowserTools(paths,new NativeServices(),null).ManageChromeTabs,"lost tab preference");
             tools.ManageChromeTabs=true;

@@ -113,6 +113,10 @@ async function connect(core,options,url,dir,record) {
   const shared=await sharedChrome(entries,core,options.pinned && options.session);
   if(shared.state)return shared;
   const names=new Set(shared.available);
+  // Even a pinned close must not let another active Chrome client answer an unload prompt.
+  if(options.close && options.pinned && entries.some(e=>e.title===recoveryName) &&
+      entries.some(e=>e.title!==recoveryName && localAttachment(e,core)))
+    return {state:'confirmation_required',executed:false,hint:'恢复连接仍在使用中，请保留原页。'};
   names.add(recoveryName);
   const labels=options.pinned ? [options.session] : [...names];
   const previous=options.open && remembered(record).page;
@@ -131,22 +135,27 @@ async function connect(core,options,url,dir,record) {
       if(found)await found.browser.close();
       return {state:'session_lost',session:label};
     }
-    const tabs=matches(browser,url.origin);
+    const tabs=matches(browser,url);
     if(!tabs.length) {
+      if(matchesSite(browser,url).length)state='page_changed';
       // A sign-in tab can still belong to the extension when CDP is also available.
-      if(previous && browser.contexts().some(c=>c.pages().some(p=>p._guid===previous)))
+      if(previous && browser.contexts().some(c=>c.pages().some(p=>p._guid===previous && !p.url().startsWith(url.origin+'/'))))
         redirected=true;
-      if(cdp && options.open && !found && !redirected) {
+      if(cdp && options.open && !found && !redirected && state!=='page_changed') {
         touch(dir);
         return {browser,session:label,via:'cdp'};
       }
       await browser.close();
-      state='not_in_session';
+      if(state!=='page_changed')state='not_in_session';
       continue;
     }
     // An extension and the recovery connection may both see the same document.
     if(cdp && found && tabs.length===1 && await sameDocument(found.page,tabs[0])) {
       await browser.close();
+      if(options.close) {
+        await found.browser.close();
+        return {state:'confirmation_required',executed:false,hint:'多个连接正在使用这张网页，请保留原页。'};
+      }
       continue;
     }
     if(tabs.length>1 || found) {
@@ -225,13 +234,55 @@ async function recoverChrome(core,channel,dir) {
 if(require.main===module && process.send)
   process.once('message',({core,dir})=>hold(core,dir).catch(()=>process.exit(1)));
 
+function isChromeAttach(args,preferred) {
+  if(args.some(a=>a==='--help'||a==='-h'))return false;
+  if(args[0]==='attach-auto')return (args.slice(1).find(a=>a!=='--no-tab-group') || preferred)==='chrome';
+  return args.includes('attach') && args.some((v,i)=>v==='--extension=chrome' || (v==='--extension' && args[i+1]==='chrome'));
+}
+
+function sessionName(args) {
+  const index=args.findIndex(v=>/^(?:-s|--session)(?:=|$)/.test(v));
+  if(index<0)return process.env.PLAYWRIGHT_CLI_SESSION;
+  return args[index].split('=')[1] ?? args[index+1];
+}
+
+// The CLI has one mutable current page per session. Shared attachments must use URL-scoped tasks.
+function needsTarget(args,entry) {
+  if(!args.length || args.some(a=>['--help','-h','--version','-v'].includes(a)))return false;
+  const command=args.find((arg,i)=>!arg.startsWith('-') && !['--session','-s'].includes(args[i-1]));
+  if(!command || ['list','tab-list','attach','attach-auto','detach','close','close-all','kill-all',
+    'install','install-browser','delete-data','show'].includes(command))return false;
+  const name=sessionName(args) || 'default';
+  if(!chromeSessions(name).get(name)?.some(info=>info.attached && info.browser?.launchOptions?.channel==='chrome'))return false;
+  const core=path.resolve(entry,'../../../playwright-core');
+  const {createClientInfo}=require(path.join(core,'lib/tools/cli-client/registry.js'));
+  return !createClientInfo().workspaceDir;
+}
+
+async function attachmentState(browser,session,mode) {
+  const pages=browser.contexts().flatMap(c=>c.pages());
+  if(mode==='paired' && pages.length===1 && await emptyBlank(pages[0]))
+    remember(pages[0],pairedBlank(__dirname,session),null,await stamp(pages[0]),session);
+  const sites=pages.filter(p=>/^https?:/.test(p.url())).length;
+  return {state:mode,session,pages:sites,
+    hint:sites?'扩展已连接，请用 tab 核对目标网址。':'扩展已连接，尚未接管目标网页。请保留原页，用 tab 核对。'};
+}
+
 async function attach(entry,args,start) {
   const core=path.resolve(entry,'../../../playwright-core');
+  const auto=args[0]==='attach-auto';
   const select=args.includes('--select-existing');
-  const name=args.find(v=>/^(-s|--session)=/.test(v))?.split('=')[1] || 'chrome';
+  const name=auto?'chrome':sessionName(args)||'chrome';
   const manual=args.includes('--init-kit-manual-approval');
-  if(manual && !select) {
-    console.log('未弹出授权。仅在用户明确要求手动选页时追加 --select-existing，并使用新的会话名。');
+  if(manual!==select || (manual && auto)) {
+    console.log('未弹出授权。仅在用户明确要求手动选页时同时使用 --init-kit-manual-approval、--select-existing 和新的会话名。');
+    process.exitCode=2;
+    return;
+  }
+  const options=args.slice(1).filter(v=>v!=='--no-tab-group');
+  if((auto && (options.length>1 || (options.length && options[0]!=='chrome'))) ||
+     !/^[a-z][a-z0-9-]{0,70}$/.test(name) || name===recoveryName) {
+    console.log('用法：attach-auto chrome。默认不分组。会话名使用小写字母开头，可含数字及短横线。');
     process.exitCode=2;
     return;
   }
@@ -243,38 +294,46 @@ async function attach(entry,args,start) {
     if(existing.length && (existing.length>1 || !shared.available.includes(name)))
       return {state:'ambiguous_session'};
     if(existing.length){
+      if(manual)return {state:'choose_new_session'};
       const browser=await join(core,existing[0]);
-      const pages=browser.contexts().flatMap(c=>c.pages()).length;
-      await browser.close();
-      return {state:manual?'choose_new_session':'session_exists',session:name,pages};
+      try {return await attachmentState(browser,name,'session_exists');}
+      finally {await browser.close();}
     }
-    if(!manual && args.includes('attach') && !process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN)
-      return {state:'use_saved_token',hint:'请用 attach-auto chrome 连接，无需手动授权。'};
-    if(select)process.argv.splice(process.argv.indexOf('--select-existing'),1);
-    if(!args.includes('--no-tab-group') && args.includes('attach'))process.argv.push('--no-tab-group');
-    await start();
-    if(args[0]==='attach-auto' && !process.exitCode) {
-      const list=(await registry(core)).filter(e=>e.title===name);
-      if(list.length===1) {
-        const owner=await join(core,list[0]);
-        try {
-          const pages=owner.contexts().flatMap(c=>c.pages());
-          if(pages.length===1 && await emptyBlank(pages[0]))
-            remember(pages[0],pairedBlank(__dirname),null,await stamp(pages[0]));
-        } finally {await owner.close();}
-      }
+    if(auto) {
+      await start();
+      if(process.exitCode)return;
+    } else {
+      if(!manual && !process.env.PLAYWRIGHT_MCP_EXTENSION_TOKEN)
+        return {state:'use_saved_token',hint:'请用 attach-auto chrome 连接，无需手动授权。'};
+      const env={...process.env};
+      if(manual)delete env.PLAYWRIGHT_MCP_EXTENSION_TOKEN;
+      // Both paths use the same relay, workspace and non-navigating connection check.
+      const extra=args.filter((v,i)=>!['attach','--extension=chrome','--extension','-s','--session',
+        '--no-tab-group','--init-kit-manual-approval','--select-existing','--json'].includes(v) &&
+        !/^(?:-s|--session)=/.test(v) && !['--extension','--session','-s'].includes(args[i-1]));
+      const result=require('node:child_process').spawnSync(process.execPath,
+        [path.join(__dirname,'playwright-pair.cjs'),entry,'chrome',name,'connect',...extra],
+        {env,windowsHide:true,stdio:'ignore',timeout:manual?120000:30000});
+      if(result.status!==0)return {state:'connection_unconfirmed'};
     }
-    return null;
+    const list=(await registry(core)).filter(e=>e.title===name);
+    if(list.length!==1)return {state:'connection_unconfirmed'};
+    const owner=await join(core,list[0]);
+    try {return await attachmentState(owner,name,manual?'selected':'paired');}
+    finally {await owner.close();}
   });
   if(status) {
     console.log(JSON.stringify(status));
-    if(status.state!=='session_exists')process.exitCode=2;
+    if(!['session_exists','selected','paired'].includes(status.state))process.exitCode=2;
   }
 }
 
-function matches(browser, origin) {
-  return browser.contexts().flatMap(c => c.pages())
-    .filter(p => p.url().startsWith(origin+'/'));
+function matchesSite(browser,url) {
+  return browser.contexts().flatMap(c=>c.pages()).filter(p=>p.url().startsWith(url.origin+'/'));
+}
+
+function matches(browser,url) {
+  return matchesSite(browser,url).filter(p=>requested(p,url));
 }
 
 // A bare origin is a site lookup. Any path, query or fragment pins the full URL.
@@ -296,18 +355,45 @@ async function failedOpen(page) {
   return {state:'open_unconfirmed'};
 }
 
-async function finishOpen(page,url,record,target) {
+// A top-level response is separate from the success of an action inside the site.
+async function inspect(page,watchEdits=false) {
+  return page.evaluate(watch=>{
+    const id=window.navigation?.currentEntry?.id;
+    if(watch && id) {
+      // Track edits without recording values. Some editors update defaultValue during input.
+      const edited=new WeakSet();
+      window[Symbol.for('init-kit.edited')]=edited;
+      document.addEventListener('beforeinput',event=>{
+        if(event.isTrusted && (event.target.isContentEditable || event.target.defaultValue))edited.add(event.target);
+      },true);
+    }
+    return {document:id ? id+':'+performance.timeOrigin : null,
+      status:performance.getEntriesByType('navigation')[0]?.responseStatus || 0};
+  },watchEdits).catch(()=>null);
+}
+
+function httpFailure(info) {
+  if(!info)return {state:'page_unconfirmed',executed:false};
+  if(info.status>=400)return {state:'http_error',status:info.status,executed:false,
+    hint:'网站返回错误，请保留原页，恢复后再核对登录状态和操作结果。'};
+}
+
+async function finishOpen(page,url,record,target,session,response) {
   if(!/^https?:/.test(page.url()))return failedOpen(page);
-  remember(page,record,target,await stamp(page));
-  return {state:requested(page,url)?'created':'redirected'};
+  const info=await inspect(page,requested(page,url));
+  if(!info)return {state:'open_unconfirmed'};
+  if(response)info.status=response.status();
+  const redirected=!requested(page,url);
+  remember(page,record,target,redirected?null:info.document,session);
+  const fault=httpFailure(info);
+  if(fault)return fault;
+  if(redirected)return {state:'redirected'};
+  return {state:'created',document:info.document};
 }
 
 // The navigation entry changes on SPA navigation; timeOrigin also changes on reload.
 async function stamp(page) {
-  return page.evaluate(()=>{
-    const id=window.navigation?.currentEntry?.id;
-    return id ? id+':'+performance.timeOrigin : null;
-  }).catch(()=>null);
+  return (await inspect(page))?.document;
 }
 
 async function sameDocument(a,b) {
@@ -315,8 +401,8 @@ async function sameDocument(a,b) {
   return !!first && first===second;
 }
 
-function pairedBlank(dir) {
-  return path.join(dir,'playwright-tab-paired.id');
+function pairedBlank(dir,session) {
+  return path.join(dir,'playwright-tab-paired'+(session==='chrome'?'':'-'+encodeURIComponent(session))+'.id');
 }
 
 async function emptyBlank(page) {
@@ -337,26 +423,28 @@ function remembered(file) {
   }
 }
 
-function remember(page,file,target,doc) {
-  const entry=target ? {target,doc} : {page:page._guid,browser:page.context().browser()._guid,doc};
-  fs.writeFileSync(file,JSON.stringify(entry));
+function remember(page,file,target,doc,session,seen,previousSession) {
+  const identity=target ? {target} : {page:page._guid,browser:page.context().browser()._guid};
+  fs.writeFileSync(file,JSON.stringify({...identity,doc,session,seen,previousSession}));
 }
 
 async function stillManaged(page,entry,via) {
   if(!entry.doc)return false;
   if(via==='cdp') {
     if(!entry.target || entry.target!==await identity(page))return false;
-  } else if(!entry.page || entry.page!==page._guid)return false;
+  } else if(entry.page!==page._guid || entry.browser!==page.context().browser()._guid)return false;
   return entry.doc===await stamp(page);
 }
 
 async function openChrome(core,dir,url,record,options) {
-  return exclusive('attach-chrome',async waited=>{
+  // Serialize the extension handshake and blank allocation only. Navigation holds the site lock.
+  const reserved=await exclusive('attach-chrome',async waited=>{
     let entries=await registry(core);
     const shared=await sharedChrome(entries,core,options.pinned && options.session);
     if(shared.state)return shared;
     const {available}=shared;
-    if(!options.pinned && available.length>1)return {state:'ambiguous_session'};
+    if(!options.pinned && available.length>1)return {state:'ambiguous_session',sessions:available,
+      hint:'检测到多个连接。请核对账号，使用 --session 指定要打开网页的连接。'};
     const label=options.pinned ? options.session : available[0] || 'chrome';
     const fresh=!available.includes(label);
     const old=remembered(record);
@@ -376,10 +464,15 @@ async function openChrome(core,dir,url,record,options) {
     const list=entries.filter(e=>e.title===label);
     if(list.length!==1)return {state:'ambiguous_session'};
     const browser=await join(core,list[0]);
+    let allocated=false;
     try {
-      const tabs=matches(browser,url.origin);
+      const tabs=matches(browser,url);
       if(tabs.length>1)return {state:'duplicate',count:tabs.length};
-      if(tabs.length)return {state:requested(tabs[0],url)?'ready':'page_changed',via:'session',session:label};
+      if(tabs.length) {
+        const info=await inspect(tabs[0]);
+        return httpFailure(info) || {state:'ready',via:'session',session:label,document:info.document};
+      }
+      if(matchesSite(browser,url).length)return {state:'page_changed'};
       const contexts=browser.contexts();
       if(contexts.length!==1)return {state:'ambiguous_context'};
       const pages=contexts[0].pages();
@@ -393,7 +486,7 @@ async function openChrome(core,dir,url,record,options) {
         if(pages.length!==1 || !await emptyBlank(pages[0]))return {state:'check_existing_session'};
         page=pages[0];
       } else {
-        const marker=pairedBlank(dir), previous=remembered(marker);
+        const marker=pairedBlank(dir,label), previous=remembered(marker);
         const blank=previous.page && pages.find(p=>p._guid===previous.page);
         if(blank) {
           fs.rmSync(marker,{force:true});
@@ -401,15 +494,19 @@ async function openChrome(core,dir,url,record,options) {
         }
       }
       // The extension exposes contexts, not a browser-level CDP session.
-      try {
-        page ||= await contexts[0].newPage();
-        await page.goto(url.href,{waitUntil:'commit',timeout:15000});
-      } catch {
-        return await failedOpen(page);
-      }
-      return {...await finishOpen(page,url,record),via:'session',session:label};
-    } finally {await browser.close();}
+      page ||= await contexts[0].newPage();
+      allocated=true;
+      return {browser,page,session:label};
+    } finally {if(!allocated)await browser.close();}
   },3000);
+  if(!reserved.browser)return reserved;
+  const {browser,page,session}=reserved;
+  try {
+    let response;
+    try {response=await page.goto(url.href,{waitUntil:'commit',timeout:15000});}
+    catch {return await failedOpen(page);}
+    return {...await finishOpen(page,url,record,null,session,response),via:'session',session};
+  } finally {await browser.close();}
 }
 
 async function create(browser, url, record, previousClosed) {
@@ -430,7 +527,7 @@ async function create(browser, url, record, previousClosed) {
   fs.writeFileSync(record,JSON.stringify({target:targetId}));
   try { await page.waitForURL(u=>u.href!=='about:blank',{waitUntil:'commit',timeout:15000}); }
   catch { return failedOpen(page); }
-  return finishOpen(page,url,record,targetId);
+  return finishOpen(page,url,record,targetId,recoveryName);
 }
 
 async function identity(page) {
@@ -439,50 +536,90 @@ async function identity(page) {
   finally { await client.detach(); }
 }
 
+// Consult the form's own initial values, including an implicit first selection.
+function closeWarning() {
+  // A second browser client can respond to a native prompt before this session sees it.
+  if(window.onbeforeunload)return 'confirmation_required';
+  const edited=window[Symbol.for('init-kit.edited')];
+  for(const el of document.querySelectorAll('input,textarea,select,[contenteditable]')) {
+    if(edited?.has(el) && (el.isContentEditable || el.type!=='hidden' && el.value===''))return 'possible_draft';
+    if(el.isContentEditable) {
+      if(el.textContent.trim() || el.querySelector('img,video'))return 'possible_draft';
+      continue;
+    }
+    if(el.tagName==='SELECT') {
+      const options=[...el.options];
+      if(el.multiple) {
+        if(options.some(o=>o.selected!==o.defaultSelected))return 'possible_draft';
+      } else {
+        let initial=options.findLastIndex(o=>o.defaultSelected);
+        if(initial<0 && el.size<=1)initial=options.findIndex(o=>!o.matches(':disabled'));
+        if(el.selectedIndex!==initial)return 'possible_draft';
+      }
+    } else if(el.tagName==='INPUT' && ['checkbox','radio'].includes(el.type)) {
+      if(el.checked!==el.defaultChecked)return 'possible_draft';
+    } else if(el.tagName==='TEXTAREA' ||
+         (el.tagName==='INPUT' && !['hidden','button','submit','reset','image'].includes(el.type))) {
+      if(el.value!==el.defaultValue) {
+        // Some inputs (for example range and color) have normalized defaults.
+        if(el.tagName==='TEXTAREA')return 'possible_draft';
+        const initial=el.cloneNode();
+        initial.value=el.defaultValue;
+        if(el.value!==initial.value)return 'possible_draft';
+      }
+    }
+  }
+  return null;
+}
+
 async function closeManaged(page,record,via,url) {
   const entry=remembered(record);
   if(!await stillManaged(page,entry,via))return {state:'not_managed'};
   for (const frame of page.frames()) {
-    if (await frame.evaluate(() => [...document.querySelectorAll('input,textarea,select,[contenteditable]')].some(el => {
-      if(el.type==='hidden') return false;
-      if(el.isContentEditable) return el.textContent.trim() || el.querySelector('img,video');
-      if(el.tagName==='SELECT') return [...el.options].some(o=>o.selected!==o.defaultSelected);
-      if(['checkbox','radio'].includes(el.type)) return el.checked!==el.defaultChecked;
-      return !!el.value;
-    }))) return {state:'possible_draft'};
+    const warning=await frame.evaluate(closeWarning);
+    if(warning)return {state:warning};
   }
   if(!requested(page,url) || entry.doc!==await stamp(page))return {state:'page_changed'};
-  let prompted=false;
-  const decline = async dialog => { prompted=true; await dialog.dismiss(); };
+  let dismissed;
+  const decline=dialog=>{dismissed=dialog.dismiss().then(()=>true,()=>false);};
   page.on('dialog',decline);
   try {
     await page.close({runBeforeUnload:true});
     if (!page.isClosed()) await page.waitForEvent('close',{timeout:2500}).catch(e=>{
       if(e.name!=='TimeoutError') throw e;
     });
-    if (!page.isClosed()) return {state:prompted?'confirmation_required':'close_unconfirmed'};
+    if(dismissed && !await dismissed)return {state:'close_unconfirmed',hint:'其他连接可能处理了离开提示，请先核对原页。'};
+    if (!page.isClosed()) return {state:dismissed?'confirmation_required':'close_unconfirmed'};
     fs.rmSync(record,{force:true});
     return {state:'closed'};
   } finally { page.off('dialog',decline); }
 }
 
+const help='tab https://目标网址 [--session=名称] [--session-only] [--open | --file=任务.cjs | --close] [--document=页面标识]。'
+  +'查看原页用 tab 网址。确认已关闭后才用 --open --previous-closed。已同意远程调试时可用 --recover。'
+  +'任务文件导出 async page=>...，可选导出 check(page) 核对账号和单据。';
+
+function previousTab(result) {
+  return {...result,executed:false,hint:'当前连接看不到原页，无法判断是否已关闭。请保留原页，可选回原标签或暂时跳过。仅确认已关闭时使用 --open --previous-closed。'};
+}
+
 async function manage(core,dir,args,channel='chrome') {
   if(fs.existsSync(path.join(dir,'playwright-tabs-disabled')))return {state:'disabled'};
   const {positionals,values} = parseArgs({args,allowPositionals:true,options:{
-    session:{type:'string'},recover:{type:'boolean'},
+    session:{type:'string'},document:{type:'string'},recover:{type:'boolean'},
     'session-only':{type:'boolean'},open:{type:'boolean'},'previous-closed':{type:'boolean'},
     close:{type:'boolean'},file:{type:'string'}
   }});
   const url=new URL(positionals[0]);
   if(url.protocol!=='https:' || url.username || url.password || positionals.length!==1 ||
-     values.session==='' || values.file==='' || (values['session-only'] && values.recover) ||
+     values.session==='' || values.file==='' || values.document==='' || (values.document && values.open) || (values['session-only'] && values.recover) ||
      (values['previous-closed'] && !values.open) ||
      [values.open,values.close,values.file].filter(Boolean).length>1)
     throw new Error('Invalid tab command');
   values.pinned=values['session-only'] || !!(values.session && (values.open || values.file || values.close));
   values.session ||= 'chrome';
   const record=path.join(dir,'playwright-tab-'+encodeURIComponent(url.host)+'.id');
-  return exclusive(url.hostname,async waited=>{
+  const result=await exclusive(encodeURIComponent(url.host),async waited=>{
     // A waiter may inspect the result, never replay another task or create another tab.
     if(waited) {
       const check=await runTab(core,dir,url,channel,record,{session:values.session,pinned:values.pinned});
@@ -492,6 +629,58 @@ async function manage(core,dir,args,channel='chrome') {
     }
     return runTab(core,dir,url,channel,record,values);
   },3000);
+  if(result.state==='check_previous_tab' || (['not_in_session','session_missing','remote_debugging_off','not_found'].includes(result.state) &&
+      fs.existsSync(record)))return previousTab(result);
+  return result;
+}
+
+// A reselected tab can move to a different session. Only a matching document is portable.
+// A user-requested --session-only, a close, or a new tab never switches accounts.
+async function reselected(core,dir,url,record,values,missing) {
+  if(!values.pinned || values['session-only'] || !(values.file || values.open) ||
+     !['not_in_session','session_missing'].includes(missing.state))return missing;
+  const old=remembered(record);
+  const expected=values.document || old.doc || old.seen;
+  if(!expected || (old.session!==values.session && old.previousSession!==values.session))return missing;
+  const other=await connect(core,{},url,dir,record);
+  if(!other.browser)return missing;
+  if(other.page && await stamp(other.page)===expected)return other;
+  await other.browser.close();
+  return missing;
+}
+
+const changed=()=>({state:'page_changed',executed:false,hint:'页面已变化，请用 tab 核对完整网址、账号和单据，再使用新的 --document。'});
+
+async function usePage(page,via,session,url,record,values) {
+  const info=await inspect(page);
+  const fault=httpFailure(info);
+  if(fault)return {...fault,via,session};
+  const doc=info.document;
+  if(!requested(page,url) || (values.document && doc!==values.document))return changed();
+  if(values.close)return {...await closeManaged(page,record,via,url),via};
+  const old=remembered(record);
+  const prior=old.doc || old.seen;
+  const same=doc && doc===prior;
+  const sameSession=!old.session || old.session===session;
+  if(values.file && !values.document) {
+    if(prior && !same && (sameSession || !values.pinned || old.previousSession===session))return changed();
+    if(!same && url.href===url.origin+'/' && page.url()!==url.href)return changed();
+  }
+  // Observation and recovery never confer the right to close a user's document.
+  if((!old.page && !old.target) || (same && !sameSession) ||
+     (!values.file && !same && sameSession && !old.doc)) {
+    remember(page,record,via==='cdp'?await identity(page):null,undefined,session,doc,same?old.session:undefined);
+  }
+  if(!values.file)return {state:'ready',via,session,document:doc};
+  const task=require(path.resolve(values.file));
+  if(task.check) {
+    const verified=await Promise.resolve().then(()=>task.check(page)).catch(()=>false);
+    if(verified!==true)return {state:'target_unconfirmed',executed:false,via,session,
+      hint:'未能确认目标账号或单据，任务没有执行。'};
+  }
+  if(!doc || doc!==await stamp(page) || !requested(page,url))return changed();
+  try {return {state:'completed',via,session,result:await task(page)};}
+  catch {return {state:'action_unconfirmed',via,session};}
 }
 
 async function runTab(core,dir,url,channel,record,values) {
@@ -513,40 +702,41 @@ async function runTab(core,dir,url,channel,record,values) {
   }
   if(!values.pinned && values.recover && ['session_missing','not_in_session'].includes(connection.state))
     connection=await recoverChrome(core,channel,dir);
+  if(!connection.browser)connection=await reselected(core,dir,url,record,values,connection);
   if(values.open && !values.recover && channel==='chrome' &&
      ['session_missing','not_in_session'].includes(connection.state))
     return openChrome(core,dir,url,record,values);
   if(!connection.browser)return connection;
   const {browser,via,session}=connection;
   try {
-    const tabs=matches(browser,url.origin);
+    const tabs=matches(browser,url);
     if(tabs.length>1)return {state:'duplicate',count:tabs.length,via};
     if(!tabs.length) {
+      if(matchesSite(browser,url).length)return changed();
       if(via!=='cdp')return {state:'not_in_session',via};
       if(!values.open)return {state:'not_found',via};
       return {...await create(browser,url,record,values['previous-closed']),via,session};
     }
     const page=tabs[0];
-    if((connection.page && connection.page!==page) || !requested(page,url))return {state:'page_changed'};
-    if(values.close)return {...await closeManaged(page,record,via,url),via};
-    // An observed user tab can prevent a duplicate after disconnect, but never authorize a close.
-    if(!fs.existsSync(record))remember(page,record,via==='cdp'?await identity(page):null);
-    if(values.file) {
-      const task=require(path.resolve(values.file));
-      if(!requested(page,url))return {state:'page_changed'};
-      try {return {state:'completed',via,session,result:await task(page)};}
-      catch {return {state:'action_unconfirmed',via};}
-    }
-    return {state:'ready',via,session};
+    if(connection.page && connection.page!==page)return changed();
+    return await usePage(page,via,session,url,record,values);
   } finally {await browser.close();}
 }
 
 async function main(entry, preferred, args) {
+  if(args.includes('--help') || args.includes('-h'))return {state:'help',usage:help};
   if(preferred!=='chrome') return {state:'use_preferred_browser'};
   const core=path.resolve(entry,'../../../playwright-core');
   // Cache library compilation only for commands that cannot load user task modules.
   if(!args.some(arg=>arg==='--file' || arg.startsWith('--file=')))
     require('node:module').enableCompileCache();
-  return manage(core,__dirname,args);
+  try {return await manage(core,__dirname,args);}
+  catch(e) {
+    if(e.code==='ERR_INVALID_URL' || e.code?.startsWith('ERR_PARSE_ARGS_') || e.message==='Invalid tab command') {
+      process.exitCode=2;
+      return {state:'invalid_arguments',executed:false,usage:help};
+    }
+    throw e;
+  }
 }
-module.exports={main,manage,attach};
+module.exports={main,manage,attach,isChromeAttach,needsTarget};

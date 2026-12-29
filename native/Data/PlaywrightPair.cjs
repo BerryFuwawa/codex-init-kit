@@ -26,13 +26,16 @@ async function pair() {
   const [packageEntry, browser, session, mode] = process.argv.slice(2);
   if (!['chrome', 'msedge'].includes(browser) || !/^[a-z][a-z0-9-]{0,70}$/.test(session))
     return 1;
+  // Keep the extension relay on the IPv4 loopback even when a system proxy intercepts ::1.
+  if (browser === 'chrome')
+    process.env.NODE_OPTIONS = [process.env.NODE_OPTIONS, '--dns-result-order=ipv4first'].filter(Boolean).join(' ');
   const managed = browser === 'chrome' && !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled'));
   // The CLI treats a caller's .playwright directory as a private workspace.
-  if (managed && mode === 'connect') process.chdir(__dirname);
-  const { parseArgs, program } = loadPairingProgram(packageEntry, managed && mode === 'connect');
+  if (managed && mode !== 'verify') process.chdir(__dirname);
+  const { parseArgs, program } = loadPairingProgram(packageEntry, managed && mode !== 'verify');
   const run = (args) => program({ args: parseArgs([...args, '--session=' + session, '--json']) });
   try {
-    const args = ['attach', '--extension=' + browser];
+    const args = ['attach', '--extension=' + browser, ...process.argv.slice(6)];
     if (managed)
       args.push('--no-tab-group');
     await run(args);

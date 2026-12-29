@@ -171,20 +171,23 @@ internal sealed class NativeBrowserTools {
             "  return;\n"+
             "}\n"+
             "const args = process.argv.slice(2);\n"+
-            "const managedChromeAttach = !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled')) &&\n"+
-            "  ((args[0] === 'attach-auto' && (args[1] || preferred) === 'chrome') || (args.includes('attach') && args.includes('--extension=chrome')));\n"+
-            "if (managedChromeAttach) {\n"+
-            "  require('./playwright-tabs.cjs').attach("+NativeData.Json.Serialize(entry)+",args,start).catch(()=>{console.error('原连接暂不可用，请保留网页，稍后复查。');process.exitCode=1;});\n"+
+            "const tabs = !fs.existsSync(path.join(__dirname,'playwright-tabs-disabled')) && require('./playwright-tabs.cjs');\n"+
+            "if (tabs && tabs.isChromeAttach(args, preferred)) {\n"+
+            "  tabs.attach("+NativeData.Json.Serialize(entry)+",args,start).catch(()=>{console.error('原连接暂不可用，请保留网页，稍后复查。');process.exitCode=1;});\n"+
+            "} else if (tabs && tabs.needsTarget(args,"+NativeData.Json.Serialize(entry)+")) {\n"+
+            "  console.log(JSON.stringify({state:'target_required',executed:false,hint:'共享 Chrome 请用 tab https://目标网址 --file=任务.cjs 定位页面，不要切换当前标签。'}));process.exitCode=2;\n"+
             "} else start();\n"+
             "function start() {\n"+
             "if (process.argv[2] === 'attach-auto') {\n"+
-            "  const browser = process.argv[3] || preferred;\n"+
-            "  if (process.argv.length > 4 || !['chrome', 'msedge'].includes(browser)) {\n"+
-            "    console.error('请选择 Chrome 或 Edge。'); process.exitCode = 2; return;\n"+
+            "  const options = args.slice(1).filter(a => a !== '--no-tab-group');\n"+
+            "  const browser = options[0] || preferred;\n"+
+            "  if (options.length > 1 || !['chrome', 'msedge'].includes(browser)) {\n"+
+            "    console.error('用法：attach-auto chrome 或 attach-auto msedge。'); process.exitCode = 2; return;\n"+
             "  }\n"+
             "  const helper = path.join(__dirname, 'CodexInitKit.PlaywrightConnect.exe');\n"+
             "  const result = require('node:child_process').spawnSync(helper, ['--playwright-auto-connect', browser], { windowsHide: true, stdio: 'ignore' });\n"+
             "  process.exitCode = result.status === 0 ? 0 : result.status === 2 ? 2 : 1;\n"+
+            "  if (!process.exitCode && tabs && browser === 'chrome') return;\n"+
             "  if (!process.exitCode) console.log('Playwright 已连接。使用 --session=' + browser + ' 继续操作。');\n"+
             "  else console.error(process.exitCode === 2 ? '尚未保存令牌。请在 Init Kit 的浏览器设置里完成验证。' : '自动连接未通过。请在 Init Kit 重新验证连接。');\n"+
             "  return;\n"+
