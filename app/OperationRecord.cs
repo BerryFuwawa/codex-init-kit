@@ -39,7 +39,36 @@ internal sealed class OperationRecord {
         }
         return records.Values.OrderByDescending(x=>DateTime.Parse(x.started)).ToList();
     }
-    internal void LoadText(){if(Raw==null)Raw=Read(rawPath);if(Chinese==null){var translated=DesktopLocalization.ChineseLogPath(rawPath);Chinese=File.Exists(translated)?Read(translated):DesktopLocalization.TranslateText(Raw);}}
+    internal void LoadText(){
+        if(Raw==null)Raw=Read(rawPath);
+        if(Chinese!=null)return;
+        var translated=DesktopLocalization.ChineseLogPath(rawPath);
+        Chinese=File.Exists(translated)?Read(translated):DesktopLocalization.TranslateText(Raw);
+        if(steps==null||String.IsNullOrEmpty(summary)||!summary.Contains(DesktopLocalization.UnknownFailure))return;
+        // Only correct the displayed copy when both saved records confirm success.
+        var affected=steps.OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="complete"&&Core.Value(x,"detail","")==DesktopLocalization.UnknownFailure).ToList();
+        if(affected.Count==0)return;
+        const string marker="@@INIT_RESULT@@";
+        foreach(var line in Raw.Split('\n').Where(x=>x.StartsWith(marker,StringComparison.Ordinal))){
+            Dictionary<string,object> report;
+            try{report=Core.ReadJson(line.Substring(marker.Length));}
+            catch(ArgumentException){continue;}
+            catch(InvalidOperationException){continue;}
+            if(report==null)continue;
+            foreach(var step in InitializationProgress.ResultSteps(report)){
+                if(Core.Value(step,"state","")!="complete")continue;
+                var id=Core.Value(step,"stageId","");
+                var saved=affected.FirstOrDefault(x=>id.Length>0&&Core.Value(x,"id","")==id);
+                var name=Core.Value(step,"name","");
+                var detail=DesktopLocalization.TranslateText(Core.Value(step,"message",""));
+                if(saved==null||name.Length==0||String.IsNullOrWhiteSpace(detail)||detail==DesktopLocalization.UnknownFailure)continue;
+                var old=name+"："+DesktopLocalization.UnknownFailure;
+                summary=summary.Replace(old,name+"："+detail);
+                Chinese=Chinese.Replace(old,name+"："+detail);
+                saved["detail"]=detail;
+            }
+        }
+    }
     static string Read(string path){if(!File.Exists(path))return "尚无日志";using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var reader=new StreamReader(stream,Encoding.UTF8))return reader.ReadToEnd();}
     public override string ToString(){return Label;}
 }

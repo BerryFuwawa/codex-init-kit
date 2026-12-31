@@ -2,7 +2,32 @@ using System;using System.Collections.Generic;using System.IO;using System.Linq;
 namespace CodexKit {
 public static class InitializationProgressTests {
     static void Require(bool value,string message){if(!value)throw new InvalidDataException(message);}
+    static void VerifyStageMessages(){
+        var model=new InitializationProgress();
+        var options=new Dictionary<string,object>{{"desktopUpdate",true},{"officialCliUpdate",false},{"browserRepair",false},{Native.ThreadModelBackup.Option,"test"}};
+        model.Reset(options,false);
+        const string detail="已备份并更新本机 Codex 对话 8 条、当前账号 Work 对话 3 条。仅修改模型和思考强度。";
+        const string success="覆盖所有目前对话："+detail;
+        var thread=new {stageId="threadModels",name="覆盖所有目前对话",state="complete",message=detail};
+        model.Apply(Core.ReadJson(Core.Json.Serialize(new {thread.stageId,thread.state,detail=detail})));
+        var stage=model.Stages.Single(x=>x.Id==thread.stageId);
+        Require(stage.Detail==detail,"Live progress lost conversation counts");
+        model.Finish(Core.ReadJson(Core.Json.Serialize(new {state="complete",summary=success,steps=new[]{thread}})));
+        Require(model.Summary==success&&stage.State=="complete"&&stage.Detail==detail,"Conversation result was reported as a failure");
+        const string browser="已保存 Edge 浏览器设置。";
+        const string hint="请稍后重试。";
+        var steps=new object[]{thread,new {stageId="base",name="配置",state="complete",message=browser},
+            new {stageId="desktop",name="更新桌面版",state="incomplete",message="UnknownVendorError"}};
+        var summary=success+"\n配置："+browser+"\n更新桌面版：UnknownVendorError\n"+hint;
+        model.Finish(Core.ReadJson(Core.Json.Serialize(new {state="partial",summary=summary,steps=steps})));
+        Require(model.Summary==summary.Replace("UnknownVendorError",DesktopLocalization.UnknownFailure)
+            &&model.Stages.Single(x=>x.Id=="base").Detail==browser&&model.Stages.Last().Detail==DesktopLocalization.UnknownFailure,
+            "A failed step masked a successful step or removed the update hint");
+        model.Finish(Core.ReadJson(Core.Json.Serialize(new {state="failed",summary="初始化未完成：UnknownVendorError",steps=new object[0]})));
+        Require(model.Summary=="初始化未完成："+DesktopLocalization.UnknownFailure,"Failure without step details lost its error message");
+    }
     public static void Run(){
+        VerifyStageMessages();
         var model=new InitializationProgress();var options=new Dictionary<string,object>{{"desktopUpdate",true},{"officialCliUpdate",true},{"browserRepair",true}};model.Reset(options,true);
         Require(model.Stages.Select(x=>x.Id).SequenceEqual(new[]{"preflight","base","official","guard",OfficialCliAutoUpdate.Operation,"cli","browser","desktop"}),"Timeline order differs from actual initialization order");
         model.Apply(new Dictionary<string,object>{{"stageId","desktop"},{"state","running"},{"detail","等待商店完成"}});Require(model.Value==0&&model.Stages.Single(x=>x.Id=="desktop").Detail=="等待商店完成","Running stage fabricated completed progress");

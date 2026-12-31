@@ -11,6 +11,7 @@ namespace CodexKit {
 // Presentation only: backend messages, control records and diagnostic inputs
 // remain untouched. No logs are sent to a translation service.
 public static class DesktopLocalization {
+    internal const string UnknownFailure="操作未完成，原因尚未识别；请查看原始日志。";
     static readonly string[,] Phrases={
         {"Windows Package Manager","Windows 程序包管理器"},
         {"Copyright (c) Microsoft Corporation. All rights reserved.","版权所有：微软公司。保留所有权利。"},
@@ -253,7 +254,7 @@ public static class DesktopLocalization {
         value=Regex.Replace(value,@"(?i)\b(?:https?|ms-windows-store)://\S+"," [链接] ");
         value=Regex.Replace(value,@"(?i)\b[a-z0-9_.-]+\.(?:exe|cmd|ps1|toml|json|mjs|log|txt)\b"," [文件] ");
         value=Regex.Replace(value,@"\b[A-Za-z0-9_]+(?:[-./:][A-Za-z0-9_]+)+\b"," [标识] ");
-        value=Regex.Replace(value,@"\bCMD\b"," ",RegexOptions.IgnoreCase);
+        value=Regex.Replace(value,@"\b(?:CMD|Work)\b"," ",RegexOptions.IgnoreCase);
         foreach(var term in Technical)value=ReplaceInsensitive(value,term," ");
         return value;
     }
@@ -310,7 +311,7 @@ public static class DesktopLocalization {
         if(EnglishSentence.IsMatch(check) || ((errorContext||ErrorHint.IsMatch(original)||original.Contains("[FAIL]")||original.Contains("[ERROR]")) && Regex.IsMatch(check,@"\b[A-Za-z]{3,}\b"))) {
             bool failure=errorContext||ErrorHint.IsMatch(original)||original.Contains("【失败】")||original.Contains("[FAIL]")||original.Contains("[ERROR]")||Regex.IsMatch(original,"未完成|失败|错误|异常|不可达|无法|未能");
             var context=Regex.Match(text,@"^(?:【[^】]+】\s*)?([\u4e00-\u9fff][^：:\r\n]{0,50})[:：]");
-            return (context.Success?context.Groups[1].Value+"：":"")+(failure?"操作未完成，原因尚未识别；请查看原始日志。":"程序输出暂无中文说明；请查看原始日志。")+Details(original);
+            return (context.Success?context.Groups[1].Value+"：":"")+(failure?UnknownFailure:"程序输出暂无中文说明；请查看原始日志。")+Details(original);
         }
         for(int i=0;i<preserved.Count;i++)text=text.Replace("〔保留"+i+"〕",preserved[i]);
         return text;
@@ -320,7 +321,7 @@ public static class DesktopLocalization {
         return string.Join("\n",text.Replace("\r\n","\n").Split('\n').Select(line=>TranslateLine(line,errorContext)));
     }
     public static string ExceptionText(Exception ex) {
-        if(ex==null)return "操作未完成，原因尚未识别；请查看原始日志。";
+        if(ex==null)return UnknownFailure;
         var external=ex as System.Runtime.InteropServices.ExternalException;if(external!=null&&unchecked((uint)external.ErrorCode)==0x800401D0)return "剪贴板暂时被其他程序占用，请稍后再次点击复制。";
         if(ex is UnauthorizedAccessException)return "无权访问文件或目录，请检查权限。"+Details(ex.Message);
         if(ex is PathTooLongException)return "文件路径过长，请缩短路径后重试。"+Details(ex.Message);

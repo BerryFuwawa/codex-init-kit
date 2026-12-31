@@ -33,6 +33,8 @@ public static class DesktopLocalizationTests {
         var unknown="[FAIL] Unforeseen vendor crash with unfamiliar details 0x80070005 D:\\My Project\\用户日志.txt";
         const string ready="准备 Playwright CLI：已更新 Playwright CLI 的浏览器使用规则。";
         Assert(DesktopLocalization.TranslateLine(ready,true)==ready,"Successful Playwright outcome was translated as a failure");
+        const string work="覆盖所有目前对话：已备份并更新本机 Codex 对话 8 条、当前账号 Work 对话 3 条。仅修改模型和思考强度。";
+        Assert(DesktopLocalization.TranslateLine(work,true)==work,"Work was treated as an unknown English error");
         var translated=DesktopLocalization.TranslateLine(unknown,true);
         Assert(translated.Contains("原因尚未识别")&&translated.Contains("0x80070005")&&translated.Contains("D:\\My Project\\用户日志.txt")&&!translated.Contains("Unforeseen"),"Unknown error was guessed or its context was lost");
         Assert(DesktopLocalization.TranslateLine("[FAIL] UnknownVendorError",true).Contains("原因尚未识别"),"Single-token foreign errors bypassed fallback");

@@ -31,21 +31,40 @@ internal sealed class InitializationProgress {
         if(Convert.ToBoolean(options["desktopUpdate"]))Stages.Add(new InitializationStage("desktop",OfficialDesktopInstaller.UpdateAction));
         var retry=Core.Value(options,"retryStages","");if(retry.Length>0)foreach(var stage in Stages.Where(x=>x.Id!="preflight"&&!retry.Split(',').Contains(x.Id))){InitializationStage old;if(previous.TryGetValue(stage.Id,out old)){stage.State=old.State;stage.Detail=old.Detail;}else{stage.State="skipped";stage.Detail="本次仅重试所选项目，此项未执行。";}}
     }
+    internal static IEnumerable<Dictionary<string,object>> ResultSteps(Dictionary<string,object> record){
+        object entries;
+        if(!record.TryGetValue("steps",out entries)||!(entries is System.Collections.IEnumerable))return Enumerable.Empty<Dictionary<string,object>>();
+        return ((System.Collections.IEnumerable)entries).OfType<Dictionary<string,object>>();
+    }
+    static string StageText(string message,string state){
+        return DesktopLocalization.TranslateText(message,state=="incomplete"||state=="failed"||state=="uncertain");
+    }
     internal void Apply(Dictionary<string,object> record){
         var id=Core.Value(record,"stageId","");var stage=Stages.FirstOrDefault(x=>x.Id==id);
         if(stage==null)return;
-        stage.State=Core.Value(record,"state","running");stage.Detail=DesktopLocalization.TranslateText(Core.Value(record,"detail",""));
+        stage.State=Core.Value(record,"state","running");stage.Detail=StageText(Core.Value(record,"detail",""),stage.State);
     }
     internal void Finish(Dictionary<string,object> record){
         Ended=DateTime.UtcNow;
-        Outcome=Core.Value(record,"state","failed");Summary=DesktopLocalization.TranslateText(Core.Value(record,"summary",""),true);
+        Outcome=Core.Value(record,"state","failed");
         object entries;
         if(record.TryGetValue("effects",out entries)&&entries is System.Collections.IEnumerable){EffectsKnown=true;foreach(var item in (System.Collections.IEnumerable)entries){var entry=item as Dictionary<string,object>;if(entry==null)continue;var effect=ConfigurationEffect.Read(entry);if(effect.id.Length==0)continue;Effects.RemoveAll(x=>x.id==effect.id);Effects.Add(effect);}}
-        if(record.TryGetValue("steps",out entries)&&entries is System.Collections.IEnumerable)foreach(var item in (System.Collections.IEnumerable)entries){
-            var entry=item as Dictionary<string,object>;if(entry==null)continue;
+        var original=new List<string>();var localized=new List<string>();
+        foreach(var entry in ResultSteps(record)){
+            var state=Core.Value(entry,"state","incomplete");
+            var message=Core.Value(entry,"message","");
+            var detail=StageText(message,state);
+            var title=Core.Value(entry,"name","")+"：";
+            original.Add(title+message);localized.Add(title+detail);
             var id=Core.Value(entry,"stageId","");var stage=Stages.FirstOrDefault(x=>x.Id==id);
-            if(stage==null)continue;stage.State=Core.Value(entry,"state","incomplete");stage.Detail=DesktopLocalization.TranslateText(Core.Value(entry,"message",""),true);
+            if(stage==null)continue;stage.State=state;stage.Detail=detail;
         }
+        // The worker appends update hints and report errors after the ordered step messages.
+        var summary=Core.Value(record,"summary","");
+        var prefix=String.Join("\n",original);
+        if(prefix.Length>0&&(summary==prefix||summary.StartsWith(prefix+"\n",StringComparison.Ordinal)))
+            Summary=String.Join("\n",localized)+DesktopLocalization.TranslateText(summary.Substring(prefix.Length),Outcome=="failed");
+        else Summary=DesktopLocalization.TranslateText(summary,Outcome=="failed");
     }
     internal void Stopped(int code,string error,bool cancelled){
         if(!Ended.HasValue)Ended=DateTime.UtcNow;

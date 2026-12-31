@@ -1052,7 +1052,21 @@ public partial class MainWindow : Window {
             start=stop+1;
             if(line.StartsWith("@@NETWORK_RESULT@@")){try{var networkResult=Core.ReadJson(line.Substring("@@NETWORK_RESULT@@".Length).Trim());modelNetworkReport=networkResult;display.AppendLine(Core.Value(networkResult,"summary","模型线路检查结果已更新"));}catch{display.AppendLine("模型线路检查结果无法读取，请查看原始日志。");}}
             else if(line.StartsWith("@@BROWSER@@")){try{browserReport=Core.ReadJson(line.Substring(11).Trim());foreach(var item in new[]{new[]{"integrity","组件完整性"}})display.AppendLine(item[1]+"："+DesktopLocalization.TranslateText(Core.Value(browserReport,item[0],"未检查")));}catch{display.AppendLine("浏览器结果无法读取。");}}
-            else if(line.StartsWith("@@INIT_RESULT@@")){try{var result=Core.ReadJson(line.Substring(15).Trim());initializationSummary=DesktopLocalization.TranslateText(Core.Value(result,"summary",""),true);if(index>progressReadLine){initializationProgress.Finish(result);initializationDesktopReport=result;initializationDesktopUpdatePending=IsDesktopUpdatePending(result);object stepValues;if(result.TryGetValue("steps",out stepValues)&&stepValues is System.Collections.IEnumerable)incompleteInitializationStages=((System.Collections.IEnumerable)stepValues).Cast<object>().OfType<Dictionary<string,object>>().Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();initializationState=Core.Value(result,"state","failed");progressReadLine=index;}display.AppendLine(initializationSummary);}catch{display.AppendLine("初始化结果无法读取。");}}
+            else if(line.StartsWith("@@INIT_RESULT@@")){
+                try{
+                    if(index>progressReadLine){
+                        var result=Core.ReadJson(line.Substring(15).Trim());
+                        initializationProgress.Finish(result);
+                        initializationSummary=initializationProgress.Summary;
+                        initializationDesktopReport=result;
+                        initializationDesktopUpdatePending=IsDesktopUpdatePending(result);
+                        incompleteInitializationStages=InitializationProgress.ResultSteps(result).Where(x=>Core.Value(x,"state","")=="incomplete").Select(x=>Core.Value(x,"stageId","")).Where(x=>x.Length>0).ToArray();
+                        initializationState=initializationProgress.Outcome;
+                        progressReadLine=index;
+                    }
+                    display.AppendLine(initializationSummary);
+                }catch{display.AppendLine("初始化结果无法读取。");}
+            }
             else if(line.TrimEnd('\r')=="@@CLI_AUTO_UPDATE@@1"||line.TrimEnd('\r')=="@@CLI_AUTO_UPDATE@@0"){bool enabled=line.TrimEnd().EndsWith("1"); SetOfficialCliAutoUpdateState(enabled);display.AppendLine(OfficialCliAutoUpdate.Label+(enabled?"已启用":"已停用"));}
             else if(line.StartsWith("@@CONFIG_COMPAT@@")){try{compatibilityAdvice=DesktopLocalization.TranslateText(Core.Value(Core.ReadJson(line.Substring(17).Trim()),"summary",""),true);}catch{display.AppendLine("配置检查结果无法读取，请查看详细日志。");}}
             else if(line.StartsWith("@@DESKTOP_CORE@@")){try{var report=Core.ReadJson(line.Substring("@@DESKTOP_CORE@@".Length).Trim());desktopCoreAdvice=DesktopLocalization.TranslateText(Core.Value(report,"summary",""),true)+"\n桌面版本："+Core.Value(report,"version","未检测")+"\n近期日志："+DesktopLocalization.TranslateText(Core.Value(report,"signal","未检查"))+"\n组件目录："+Core.Value(report,"target","未检测");display.AppendLine(desktopCoreAdvice);}catch{display.AppendLine("桌面启动检查结果无法读取，请查看详细日志。");}}

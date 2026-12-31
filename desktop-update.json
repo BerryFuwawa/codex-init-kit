@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.8",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.8/CodexInitKit.exe",
-  "sha256": "40e0af486c4fe463fd5149cd1dc3190016bd2a43c4185e1bdece690c078c3250",
-  "notes": "「覆盖所有目前对话」现在涵盖本机所有账号的 Codex 对话，Work 仅限当前账号。两者都包含已归档对话。确认页分别显示 Codex 和 Work 的对话数量。"
+  "version": "2.5.9",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.9/CodexInitKit.exe",
+  "sha256": "025adcabd793e55f4aaf275768caae7c6389a182b7d05f9be31189dbef2e017b",
+  "notes": "修复「覆盖所有目前对话」成功后，执行摘要和中文日志误报「未完成」的问题。查看历史日志时，自动纠正可核实的同类误报，保留原始记录。"
 }

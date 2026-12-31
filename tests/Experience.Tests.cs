@@ -165,6 +165,26 @@ internal static partial class NativeDesktopTests {
             }
         });
         Check("操作记录持久化且旧日志仍可查看",()=>{var folder=Path.Combine(root,"operation-history");Directory.CreateDirectory(folder);var path=Path.Combine(folder,"operation.log");System.IO.File.WriteAllText(path,"raw fixture");var record=OperationRecord.Create("fixture","隔离测试",path);record.state="partial";record.Save();System.IO.File.WriteAllText(Path.Combine(folder,"legacy.log"),"legacy");var history=OperationRecord.History(folder);Assert(history.Count==2&&history.Single(x=>x.id=="fixture").state=="partial"&&history.Any(x=>x.title.StartsWith("历史日志")),"record compatibility");Assert(!System.IO.File.ReadAllText(Path.ChangeExtension(path,"operation.json")).Contains("proxyHost"),"options leaked to metadata");});
+        Check("历史日志按原始结果还原成功步骤，保留失败和原文件",()=>{
+            var folder=Path.Combine(root,"history-result");Directory.CreateDirectory(folder);
+            var path=Path.Combine(folder,"init.log");
+            var record=OperationRecord.Create("init","初始化",path);
+            const string detail="已更新本机 Codex 对话 8 条、当前账号 Work 对话 3 条。";
+            var raw="@@INIT_RESULT@@"+Core.Json.Serialize(new {state="partial",steps=new[]{
+                new {stageId="threadModels",name="覆盖所有目前对话",state="complete",message=detail},
+                new {stageId="desktop",name="更新桌面版",state="incomplete",message="UnknownVendorError"}}});
+            record.steps=new object[]{new {id="threadModels",state="complete",detail=DesktopLocalization.UnknownFailure},
+                new {id="desktop",state="incomplete",detail=DesktopLocalization.UnknownFailure}};
+            record.state="partial";
+            var saved="覆盖所有目前对话："+DesktopLocalization.UnknownFailure+"\n更新桌面版："+DesktopLocalization.UnknownFailure;
+            record.summary=saved;record.Save();
+            System.IO.File.WriteAllText(path,raw);DesktopLocalization.SaveChineseLog(path,saved);
+            var history=OperationRecord.History(folder).Single();history.LoadText();
+            var expected="覆盖所有目前对话："+detail+"\n更新桌面版："+DesktopLocalization.UnknownFailure;
+            Assert(history.summary==expected&&history.Chinese==expected&&history.Raw==raw,"History mixed up completed and incomplete stages");
+            Assert(System.IO.File.ReadAllText(path)==raw&&System.IO.File.ReadAllText(DesktopLocalization.ChineseLogPath(path))==saved
+                &&OperationRecord.History(folder).Single().summary==saved,"Reading history modified a saved record");
+        });
         Check("清除日志移除历史和当前内容，并保留初始化选项",()=>{
             var local=Path.Combine(root,"clear-logs");
             var logs=Path.Combine(local,"Logs");
