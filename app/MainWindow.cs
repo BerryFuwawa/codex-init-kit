@@ -177,7 +177,7 @@ public partial class MainWindow : Window {
                 coverThreads.IsChecked=true;
                 RenderView(directory,Native.ThreadModelBackup.Label,1000,740);
                 RenderView(directory,"窄屏对话模型",800,540);
-                threadPreview="当前账号共 12 条（含已归档 3 条），需更新 8 条。仅修改模型和思考强度，修改前自动备份。";
+                threadPreview="本机所有账号的 Codex 对话 9 条，当前账号的 Work 对话 3 条。共含已归档 3 条，需更新 8 条。修改前自动备份。";
                 wizard=1;Navigate("初始化");RenderView(directory,"覆盖对话确认示例",1000,740);
                 coverThreads.IsChecked=false;
             }
@@ -258,7 +258,7 @@ public partial class MainWindow : Window {
         coverThreads.Style=(Style)Resources["KitCheck"];
         coverThreads.IsChecked=false;
         coverThreads.VerticalAlignment=VerticalAlignment.Center;
-        coverThreads.ToolTip="仅本次生效。包含当前账号已归档的 Codex 对话，仅修改模型和思考强度。";
+        coverThreads.ToolTip="仅本次生效。覆盖本机所有账号的 Codex 对话和当前账号的 Work 对话，包含已归档对话。";
         coverThreads.Unchecked+=(s,e)=>{threadScope=null;threadPreview=null;};
         githubMirrors.Content="自动使用 GitHub 镜像";githubMirrors.Style=(Style)Resources["KitCheck"];
         githubCustomMirror.Style=(Style)Resources["KitInput"];githubCustomMirror.ToolTip="可填写镜像的 HTTPS 地址，例如 https://example.com/proxy/";
@@ -796,7 +796,7 @@ public partial class MainWindow : Window {
         if(!Directory.Exists(path)){banner.Text="所选备份文件夹已移动或删除，请刷新备份列表。";return;}
         open(path);
     }
-    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复电脑操作组件，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+(entry.ContainsKey("hasThreadModels")&&Convert.ToBoolean(entry["hasThreadModels"])?"\n将恢复原账号的对话模型和思考强度，保留后来更改的对话。":"")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
+    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复电脑操作组件，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+(entry.ContainsKey("hasThreadModels")&&Convert.ToBoolean(entry["hasThreadModels"])?"\n请使用备份时的账号恢复对话模型和思考强度，后来更改的对话会保留。":"")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
     void BrowserConnection(){
         subtitle.Text="检查并按需恢复官方浏览器电脑操作组件。";
         var environment=Card("浏览器组件", "先检查组件，再用下方的测试指令打开网页。");Pair(environment,"桌面版",Core.Value(status,"desktopVersion","未检测"));Pair(environment,"组件完整性",Core.Value(browserReport,"integrity","尚未检查"));Pair(environment,"组件位置",Core.Value(browserReport,"runtime","尚未检查"));

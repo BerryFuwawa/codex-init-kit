@@ -808,7 +808,8 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         var dbFile=Path.Combine(f.P.Home,"state_5.sqlite");
         NativeData.WriteBytes(dbFile,new byte[0]);
         using(var db=new ThreadDatabase(dbFile,true)){
-            db.Run("CREATE TABLE threads(id TEXT PRIMARY KEY,creator_account_id TEXT DEFAULT 'workspace',creator_user_id TEXT DEFAULT 'person',source TEXT DEFAULT 'vscode',thread_source TEXT DEFAULT 'user',agent_role TEXT,agent_path TEXT,model_provider TEXT DEFAULT 'openai',model TEXT DEFAULT 'gpt-6.1-sol',reasoning_effort TEXT DEFAULT 'high',archived INTEGER DEFAULT 0,title TEXT DEFAULT '📌 项目',is_pinned INTEGER DEFAULT 1,updated_at INTEGER DEFAULT 123,project_id TEXT DEFAULT 'project')");
+            db.Run("CREATE TABLE threads(id TEXT PRIMARY KEY,originator TEXT DEFAULT 'codex_work_desktop',creator_account_id TEXT DEFAULT 'workspace',creator_user_id TEXT DEFAULT 'person',source TEXT DEFAULT 'vscode',thread_source TEXT DEFAULT 'user',agent_role TEXT,agent_path TEXT,model_provider TEXT DEFAULT 'openai',model TEXT DEFAULT 'gpt-6.1-sol',reasoning_effort TEXT DEFAULT 'high',archived INTEGER DEFAULT 0,title TEXT DEFAULT '📌 项目',is_pinned INTEGER DEFAULT 1,updated_at INTEGER DEFAULT 123,project_id TEXT DEFAULT 'project')");
+            db.Run("INSERT INTO threads(id,originator,creator_account_id,creator_user_id,archived) VALUES('foreignCodex','Codex Desktop','another','other',1),('local','Codex Desktop',NULL,NULL,0),('unclassified',NULL,'workspace','person',0),('otherApp','unknown','workspace','person',0)");
             db.Run("INSERT INTO threads(id,archived) VALUES('active',0),('archive',1)");
             db.Run("INSERT INTO threads(id,creator_account_id,creator_user_id) VALUES('other','another','person'),('member','workspace','other'),('missing',NULL,'person'),('unknown','workspace',NULL)");
             db.Run("INSERT INTO threads(id,thread_source) VALUES('bot','subagent'),('review','guardian_review')");
@@ -819,7 +820,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
     static Dictionary<string,object> ThreadSettings(Fixture f){
         string scope;
         var preview=ThreadModelBackup.Preview(f.P.Home,"gpt-6.3-astra","medium",out scope);
-        Assert(preview.Contains("共 4 条")&&preview.Contains("归档 1 条")&&preview.Contains("更新 3 条"),preview);
+        Assert(preview.Contains("Codex 对话 2 条")&&preview.Contains("Work 对话 4 条")&&preview.Contains("归档 2 条")&&preview.Contains("更新 5 条"),preview);
         var s=Settings();s[ThreadModelBackup.Option]=scope;s["parentModel"]="gpt-6.3-astra";s["parentEffort"]="medium";
         return s;
     }
@@ -829,25 +830,40 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
         return count;
     }
     static void VerifyThreadModels(){
-        Check("对话覆盖默认关闭，只对当前账号生效，包含归档并保留其他字段",()=>{
+        Check("对话覆盖默认关闭，本机 Codex 跨账号，Work 只匹配当前账号，含归档",()=>{
             var f=new Fixture();var path=TestThreadStore(f);
             Assert(f.Run(Settings(),false)==0&&ThreadCount(path,"model='gpt-6.3-astra'")==1,"default");
             var s=ThreadSettings(f);
             Assert(f.Run(s,false)==0,String.Join("\n",f.Log));
-            Assert(ThreadCount(path,"model='gpt-6.3-astra' AND reasoning_effort='medium' AND id IN ('archive','active','unset','same')")==4,"owned");
-            Assert(ThreadCount(path,"model='gpt-6.1-sol' AND reasoning_effort='high'")==6,"unowned");
-            Assert(ThreadCount(path,"project_id='project' AND is_pinned=1 AND updated_at=123 AND title='📌 项目'")==10,"metadata");
+            Assert(ThreadCount(path,"model='gpt-6.3-astra' AND reasoning_effort='medium' AND id IN ('archive','active','unset','same','foreignCodex','local')")==6,"owned");
+            Assert(ThreadCount(path,"model='gpt-6.1-sol' AND reasoning_effort='high'")==8,"unowned");
+            Assert(ThreadCount(path,"project_id='project' AND is_pinned=1 AND updated_at=123 AND title='📌 项目'")==14,"metadata");
             var session=Core.Value(f.Result(),"session","");
-            Assert(NativeSession.Load(session,f.P).threadModels.previous.Count==3,"backup");
+            Assert(NativeSession.Load(session,f.P).threadModels.previous.Count==5,"backup");
             var progress=new InitializationProgress();progress.Reset(s,false);progress.Finish(f.Result());
             Assert(progress.Stages.Single(x=>x.Id==ThreadModelBackup.Stage).State=="complete","progress");
             using(var db=new ThreadDatabase(path,true))db.Run("UPDATE threads SET reasoning_effort='low' WHERE id='active'");
             TestThreadLogin(f,"person","other");
             var init=new NativeInitializer(f.P,f.Services);
-            Assert(init.Run("rollback",new NativeOptions{Confirm=true},session,true).state!="complete"&&ThreadCount(path,"model='gpt-6.3-astra'")==4,"foreign rollback");
+            Assert(init.Run("rollback",new NativeOptions{Confirm=true},session,true).state!="complete"&&ThreadCount(path,"model='gpt-6.3-astra'")==6,"foreign rollback");
             TestThreadLogin(f,"person","workspace");
             Assert(init.Run("rollback",new NativeOptions{Confirm=true},session,true).state=="complete","restore");
+            Assert(ThreadCount(path,"id IN ('foreignCodex','local') AND model='gpt-6.1-sol' AND reasoning_effort='high'")==2,"cross-account Codex restore");
             Assert(ThreadCount(path,"model IS NULL AND reasoning_effort IS NULL")==1&&ThreadCount(path,"id='archive' AND archived=1 AND model='gpt-6.1-sol' AND reasoning_effort='high'")==1&&ThreadCount(path,"id='active' AND reasoning_effort='low'")==1,"restore conflict");
+        });
+        Check("回滚不覆盖已切换归属的 Work 或来源变更的对话，旧版备份保留原账号限制",()=>{
+            var f=new Fixture();var path=TestThreadStore(f);
+            Assert(f.Run(ThreadSettings(f),false)==0,"apply");
+            var backup=NativeSession.Load(Core.Value(f.Result(),"session",""),f.P).threadModels;
+            using(var db=new ThreadDatabase(path,true)){
+                db.Run("UPDATE threads SET creator_user_id='another' WHERE id='active'");
+                db.Run("UPDATE threads SET originator='codex_work_desktop',creator_account_id='workspace',creator_user_id='person' WHERE id='local'");
+            }
+            backup.previous.Single(x=>x.id=="foreignCodex").originator=null;
+            backup.previous.Single(x=>x.id=="archive").originator=null;
+            backup.Restore(f.P.Home);
+            Assert(ThreadCount(path,"id IN ('active','local','foreignCodex') AND model='gpt-6.3-astra'")==3,"restore scope widened");
+            Assert(ThreadCount(path,"id='archive' AND model='gpt-6.1-sol'")==1,"legacy archive");
         });
         Check("账号切换、归属缺失或未登录时停止覆盖",()=>{
             var f=new Fixture();var path=TestThreadStore(f);var s=ThreadSettings(f);
@@ -863,7 +879,7 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
             Assert(NativeSession.Load(Core.Value(f.Result(),"session",""),f.P).threadModels==null,"failed update exposed a restore action");
             using(var db=new ThreadDatabase(path,true))db.Run("DROP TRIGGER block");
             s["retryStages"]=ThreadModelBackup.Stage;
-            Assert(f.Run(s,false)==0&&ThreadCount(path,"model='gpt-6.3-astra'")==4,"retry");
+            Assert(f.Run(s,false)==0&&ThreadCount(path,"model='gpt-6.3-astra'")==6,"retry");
             Assert(f.Run(s,false)==0&&String.IsNullOrEmpty(Core.Value(f.Result(),"session","")),"duplicate backup");
         });
     }

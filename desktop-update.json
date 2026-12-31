@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.7",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.7/CodexInitKit.exe",
-  "sha256": "c103caa41f13e3bf33c5d3b0a3ef8ae67f8668ea1f3697ab938522f080864292",
-  "notes": "新增「覆盖所有目前对话」，默认关闭。勾选后可统一当前账号在本机的 Codex 对话模型和思考强度，含已归档对话。修改前自动备份，回滚时保留之后手动调整的对话设置。"
+  "version": "2.5.8",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.8/CodexInitKit.exe",
+  "sha256": "40e0af486c4fe463fd5149cd1dc3190016bd2a43c4185e1bdece690c078c3250",
+  "notes": "「覆盖所有目前对话」现在涵盖本机所有账号的 Codex 对话，Work 仅限当前账号。两者都包含已归档对话。确认页分别显示 Codex 和 Work 的对话数量。"
 }

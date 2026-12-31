@@ -84,30 +84,32 @@ internal sealed class ThreadOwner {
 }
 
 public sealed class ThreadModelBackup {
-    public sealed class Previous {public string id,model,effort;}
+    public sealed class Previous {public string id,model,effort,originator;}
     public string scope,model,effort;
     public List<Previous> previous=new List<Previous>();
     internal const string Stage="threadModels",Label="覆盖所有目前对话",Option="threadModelScope";
-    // Both identifiers must match. Archived threads use the same table as active ones.
-    const string Owned="creator_account_id=? AND creator_user_id=? AND model_provider='openai' "+
-        "AND thread_source IN ('user','agent_created_thread','chatgpt_handoff','cloud_threads.create') "+
+    const string MainThread="model_provider='openai' AND thread_source IN ('user','agent_created_thread','chatgpt_handoff','cloud_threads.create') "+
         "AND source NOT LIKE '%subagent%' AND agent_role IS NULL AND agent_path IS NULL";
-    const string Update="UPDATE threads SET model=?,reasoning_effort=? WHERE id=? AND "+Owned;
+    const string LocalCodex="originator IN ('Codex Desktop','codex_cli_rs','codex_vscode','codex_exec')";
+    const string CurrentOwner="creator_account_id=? AND creator_user_id=?";
+    const string Eligible=MainThread+" AND ("+LocalCodex+" OR (originator='codex_work_desktop' AND "+CurrentOwner+"))";
+    const string Update="UPDATE threads SET model=?,reasoning_effort=? WHERE id=? AND ";
+    const string Unchanged=" AND model IS ? AND reasoning_effort IS ?";
     static ThreadDatabase Open(string home,bool writable){
         return new ThreadDatabase(Path.Combine(home,"state_5.sqlite"),writable);
     }
     internal static string Preview(string home,string model,string effort,out string scope){
         var owner=ThreadOwner.Current(home);
         scope=owner.Scope;
-        int total=0,archived=0,changed=0;
+        int codex=0,work=0,archived=0,changed=0;
         using(var db=Open(home,false)){
-            db.Run("SELECT archived,model,reasoning_effort FROM threads WHERE "+Owned,stmt=>{
-                total++;
+            db.Run("SELECT archived,model,reasoning_effort,originator FROM threads WHERE "+Eligible,stmt=>{
+                if(ThreadDatabase.Text(stmt,3)=="codex_work_desktop")work++;else codex++;
                 if(ThreadDatabase.Text(stmt,0)=="1")archived++;
                 if(ThreadDatabase.Text(stmt,1)!=model||ThreadDatabase.Text(stmt,2)!=effort)changed++;
             },owner.Account,owner.User);
         }
-        return "当前账号共 "+total+" 条（含已归档 "+archived+" 条），需更新 "+changed+" 条。仅修改模型和思考强度，修改前自动备份。";
+        return "本机所有账号的 Codex 对话 "+codex+" 条，当前账号的 Work 对话 "+work+" 条。共含已归档 "+archived+" 条，需更新 "+changed+" 条。修改前自动备份。";
     }
     internal static string Apply(string home,string scope,string model,string effort,Func<NativeSession> backup){
         if(String.IsNullOrEmpty(scope))throw new InvalidOperationException("请重新确认覆盖范围。");
@@ -115,13 +117,13 @@ public sealed class ThreadModelBackup {
         var saved=new ThreadModelBackup{scope=scope,model=model,effort=effort};
         using(var db=Open(home,true)){
             db.Run("BEGIN IMMEDIATE");
-            db.Run("SELECT id,model,reasoning_effort FROM threads WHERE "+Owned+" AND (model IS NOT ? OR reasoning_effort IS NOT ?)",stmt=>{
-                saved.previous.Add(new Previous{id=ThreadDatabase.Text(stmt,0),model=ThreadDatabase.Text(stmt,1),effort=ThreadDatabase.Text(stmt,2)});
+            db.Run("SELECT id,model,reasoning_effort,originator FROM threads WHERE "+Eligible+" AND (model IS NOT ? OR reasoning_effort IS NOT ?)",stmt=>{
+                saved.previous.Add(new Previous{id=ThreadDatabase.Text(stmt,0),model=ThreadDatabase.Text(stmt,1),effort=ThreadDatabase.Text(stmt,2),originator=ThreadDatabase.Text(stmt,3)});
             },owner.Account,owner.User,model,effort);
-            if(saved.previous.Count==0)return "当前账号没有需要修改的对话。";
+            if(saved.previous.Count==0)return "所选范围内没有需要修改的对话。";
             var session=backup();
             foreach(var item in saved.previous)
-                if(db.Run(Update,null,model,effort,item.id,owner.Account,owner.User)!=1)throw new IOException("对话归属已变化，未提交本次修改。");
+                if(db.Run(Update+Eligible+" AND originator=?",null,model,effort,item.id,owner.Account,owner.User,item.originator)!=1)throw new IOException("对话归属已变化，未提交本次修改。");
             // Persist the old values before any change becomes visible outside this transaction.
             var metadata=Path.Combine(session.root,"session.json");
             session.threadModels=saved;
@@ -135,7 +137,8 @@ public sealed class ThreadModelBackup {
                 throw;
             }
         }
-        return "已备份并更新当前账号的 "+saved.previous.Count+" 条对话，仅修改模型和思考强度。";
+        int work=saved.previous.Count(x=>x.originator=="codex_work_desktop");
+        return "已备份并更新本机 Codex 对话 "+(saved.previous.Count-work)+" 条、当前账号 Work 对话 "+work+" 条。仅修改模型和思考强度。";
     }
     internal string Restore(string home){
         if(String.IsNullOrEmpty(scope))throw new InvalidDataException("对话备份缺少账号归属，未恢复。");
@@ -143,8 +146,13 @@ public sealed class ThreadModelBackup {
         int restored=0;
         using(var db=Open(home,true)){
             db.Run("BEGIN IMMEDIATE");
-            foreach(var item in previous)
-                restored+=db.Run(Update+" AND model IS ? AND reasoning_effort IS ?",null,item.model,item.effort,item.id,owner.Account,owner.User,model,effort);
+            foreach(var item in previous){
+                // Older backups did not record originators and were limited to the original account.
+                if(item.originator==null)
+                    restored+=db.Run(Update+MainThread+" AND "+CurrentOwner+Unchanged,null,item.model,item.effort,item.id,owner.Account,owner.User,model,effort);
+                else
+                    restored+=db.Run(Update+Eligible+" AND originator=?"+Unchanged,null,item.model,item.effort,item.id,owner.Account,owner.User,item.originator,model,effort);
+            }
             ThreadOwner.Current(home,scope);
             db.Run("COMMIT");
         }
