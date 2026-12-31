@@ -17,7 +17,7 @@ using System.Net.Sockets;
 
 namespace CodexKit {
 public static class Core {
-public const string Version = "2.5.6";
+public const string Version = "2.5.7";
     public const string Repository = "BerryFuwawa/codex-init-kit";
     public static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexInitKit", "Desktop");
     public static string NetworkSettingsPath {get{return Path.Combine(Root,"network.json");}}
@@ -137,6 +137,8 @@ public const string Version = "2.5.6";
         var cliMode=ReadOptionString(source,"cliMode","auto");
         if(cliMode!="auto"&&cliMode!="desktop-native"&&cliMode!="official-standalone")throw new ArgumentException("请选择有效的 CLI 模式。");
         normalized["cliMode"]=cliMode;
+        if(source.ContainsKey(Native.ThreadModelBackup.Option))
+            normalized[Native.ThreadModelBackup.Option]=ReadOptionString(source,Native.ThreadModelBackup.Option,"");
         normalized["parentModel"]=ReadOptionString(source,"parentModel",DefaultParentModel);
         normalized["childModel"]=ReadOptionString(source,"childModel",DefaultChildModel);
         normalized["parentEffort"]=ReadOptionString(source,"parentEffort",DefaultParentEffort);

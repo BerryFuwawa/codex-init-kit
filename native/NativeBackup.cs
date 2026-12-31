@@ -5,6 +5,7 @@ using System;using System.IO;using System.Linq;using System.Collections.Generic;
 namespace CodexKit.Native {
 public sealed class SavedFile {public string Target,Backup;public bool Existed;}
 public sealed class NativeSession {
+    public ThreadModelBackup threadModels;
     public int schema=1;public string root,home;public List<SavedFile> files=new List<SavedFile>();public Dictionary<string,RegistryValueState> registry=new Dictionary<string,RegistryValueState>();
     public static NativeSession Create(NativePaths p,INativeRegistry registry,bool full,bool userProxy=false){
         var s=new NativeSession{root=Path.Combine(p.BackupRoot,"Codex_Full_Reset_"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8)),home=p.Home};Directory.CreateDirectory(Path.Combine(s.root,"Backups"));

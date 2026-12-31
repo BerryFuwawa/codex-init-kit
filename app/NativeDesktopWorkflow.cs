@@ -31,13 +31,15 @@ internal sealed class NativeDesktopWorkflow {
     internal NativeDesktopWorkflow(NativePaths p,NativeServices s,Dictionary<string,object> options,IDesktopInitializationSteps c,Action<string> log,Func<OfficialDesktop,bool> updatePending=null){paths=p;services=s;settings=Core.NormalizeOptions(options);components=c;emit=log;this.updatePending=updatePending??NativePackageHealth.UpdatePending;}
     internal static bool Handles(string op){return op=="initialize"||op=="initialize-preflight"||op=="status"||op=="proxy"||op=="cua-check"||op=="cua-repair"||op=="init-rollback"||op=="rollback-selected"||op=="rollback-delete-all"||op=="desktop-update"||op=="official-cli-update"||op=="guard-install"||op=="guard-update"||op==OfficialCliAutoUpdate.Operation||op=="browser-repair"||op=="browser-check"||NativeBrowserTools.IsRemoval(op)||op==NativeBrowserTools.InstallFirefoxOperation;}
     internal static NativeOptions Options(Dictionary<string,object> source,int port){var s=Core.NormalizeOptions(source);if((bool)s["remoteRelay"] && port==0)throw new ArgumentException("开启远控转发需要先选择代理端口。");return new NativeOptions{Confirm=true,DesktopProfile=true,ChildAutoAssign=(bool)s["childAutoAssign"],Folder=(bool)s["folderManagement"],CredentialManagement=(bool)s["credentialManagement"],Subagents=(bool)s["subagents"],MaxConcurrentSubagents=(long)s["maxConcurrentSubagents"],Cua=(bool)s["cuaRepair"],AntiOverDefense=(bool)s["antiOverDefense"],WorkJournal=(bool)s["workJournal"],CommandLineFirst=(bool)s["commandLineFirst"],OpenSourceReference=(bool)s["openSourceReference"],Memories=(bool)s["memories"],Proxy=port>0,ProxyPort=port,ProxyHost=Core.Value(s,"proxyHost",Core.DefaultProxyHost),ParentModel=(string)s["parentModel"],ParentEffort=(string)s["parentEffort"],ChildModel=(string)s["childModel"],ChildEffort=(string)s["childEffort"],AllowClose=(bool)s["allowCloseRunningApp"],ApprovedProcesses=Core.Value(s,"closeApprovedProcesses","").Split(new[]{','},StringSplitOptions.RemoveEmptyEntries)};}
-    static bool NeedsDesktop(string retry){return retry.Length==0||retry.Split(',').Any(id=>id=="desktop"||id=="base"||id=="guard"||id=="cli"||id=="browser");}
+    static bool NeedsDesktop(string retry){return retry.Length==0||retry.Split(',').Any(id=>id=="desktop"||id=="base"||id==ThreadModelBackup.Stage||id=="guard"||id=="cli"||id=="browser");}
     static bool IndependentRetry(string retry){
         return retry.Length>0&&retry.Split(',').All(id=>id=="relay"||id==OfficialCliAutoUpdate.Operation||
             id==NativeBrowserTools.PlaywrightStage||id==NativeBrowserTools.ChromeDevToolsStage);
     }
     internal static object Preflight(NativePaths p,NativeServices s,NativeOptions options=null,Dictionary<string,object> settings=null,Func<OfficialDesktop,bool> updatePending=null){
         var retry=settings==null?"":Core.Value(settings,"retryStages","");
+        if(settings!=null&&settings.ContainsKey(ThreadModelBackup.Option)&&(retry.Length==0||retry.Split(',').Contains(ThreadModelBackup.Stage)))
+            ThreadOwner.Current(p.Home,(string)settings[ThreadModelBackup.Option]);
         if(IndependentRetry(retry))
             return new{processes=new object[0],requiresClose=false,reasons=new string[0]};
         OfficialDesktop app=null;
@@ -72,6 +74,8 @@ internal sealed class NativeDesktopWorkflow {
                 if(c.DetectCli()!=Core.Value(settings,"cliMode","auto"))reasons.Add("CLI 模式需要切换；退出后才能核对新模式。");
             }
         }
+        if(settings!=null&&settings.ContainsKey(ThreadModelBackup.Option)&&selected(ThreadModelBackup.Stage)&&running.Count>0)
+            reasons.Add("覆盖对话的模型和思考强度前，需要退出 Codex。");
         if(options!=null&&settings!=null&&retry.Length==0&&running.Count>0)
             reasons.Insert(0,"完整初始化将先关闭 Codex，再检查并准备配置；会中断此桌面实例中的其他对话，请先保存工作。");
         return new{processes=(reasons.Count>0?running:new List<ProcessIdentity>()).Select(x=>new{Id=x.Id,Started=x.Started,Name=x.Name,Path=x.Path}).ToArray(),
@@ -79,6 +83,7 @@ internal sealed class NativeDesktopWorkflow {
     }
     internal int Run(NativeOptions options,bool guard,Action proxySaved=null){
         var stages=new List<DesktopStageResult>();stages.Add(Stage("base","检查配置、目录及电脑操作"));if((bool)settings["remoteRelay"])stages.Add(Stage("relay","开启远控转发"));if((bool)settings["officialCliUpdate"])stages.Add(Stage("official","更新官方独立 CLI"));if(guard)stages.Add(Stage("guard","安装启动保护"));stages.Add(Stage("cli","应用所选 CLI"));if((bool)settings["browserRepair"])stages.Add(Stage("browser","浏览器组件检查"));
+        if(settings.ContainsKey(ThreadModelBackup.Option))stages.Insert(1,Stage(ThreadModelBackup.Stage,ThreadModelBackup.Label));
         stages.Insert(stages.FindIndex(x=>x.stageId=="cli"),Stage(OfficialCliAutoUpdate.Operation,OfficialCliAutoUpdate.Label));
         if(Core.BrowserToolSelected(settings,"playwrightCli"))stages.Add(Stage(NativeBrowserTools.PlaywrightStage,"准备 Playwright CLI"));
         if(Core.BrowserToolSelected(settings,"chromeDevToolsMcp"))stages.Add(Stage(NativeBrowserTools.ChromeDevToolsStage,"配置 Chrome DevTools MCP"));
@@ -91,7 +96,7 @@ internal sealed class NativeDesktopWorkflow {
             stages=stages.Where(x=>ids.Contains(x.stageId)).ToList();
         }
         var before=new Dictionary<string,RegistryValueState>();string mode="",session=null;bool basePassed=retry.Length>0&&!retry.Split(',').Contains("base"),applied=false;int total=stages.Count+1;
-        Func<NativeSession> browserToolsBackup=()=>{
+        Func<NativeSession> ensureBackup=()=>{
             if(session!=null)return NativeSession.Load(session,paths);
             var created=NativeSession.Create(paths,services.Registry,true,true);
             session=created.root;
@@ -155,6 +160,12 @@ internal sealed class NativeDesktopWorkflow {
                         if(requestedCua&&!options.Cua)throw new IOException("基础配置已保存。桌面组件暂不可用，电脑操作修复已暂停。");
                         if(result.state=="partial")throw new IOException("基础配置已保存，部分检查未完成，请查看日志。");
                         break;
+                    case ThreadModelBackup.Stage:
+                        if(!basePassed)throw new InvalidOperationException("基础配置尚未保存，请先重试基础初始化。");
+                        if(deferDesktop||services.Processes.List(paths,app).Count>0)
+                            throw new IOException("请等待桌面更新完成并退出 Codex 后重试，对话设置未修改。");
+                        stage.message=ThreadModelBackup.Apply(paths.Home,(string)settings[ThreadModelBackup.Option],options.ParentModel,options.ParentEffort,ensureBackup);
+                        break;
                     case "relay":
                         if(!basePassed)throw new InvalidOperationException("代理配置未保存，请先完成基础配置。");
                         var relayTarget=new System.Net.IPEndPoint(System.Net.IPAddress.Parse(options.ProxyHost),options.ProxyPort);
@@ -174,11 +185,11 @@ internal sealed class NativeDesktopWorkflow {
                         if(!basePassed)throw new InvalidOperationException("基础初始化未完成，未切换 CLI。");requireDesktop();if(mode=="official-standalone")components.OfficialCli(true);selectionAttempted=true;components.SelectCli(mode);components.VerifyCli(mode);applied=true;break;
                     case "browser":requireDesktop();components.Browser(verifiedCua);break;
                     case NativeBrowserTools.PlaywrightStage:
-                        stage.message=components.Playwright(()=>browserToolsBackup().Include(paths.PlaywrightSkill,"playwright-skill.md"));
+                        stage.message=components.Playwright(()=>ensureBackup().Include(paths.PlaywrightSkill,"playwright-skill.md"));
                         break;
                     case NativeBrowserTools.ChromeDevToolsStage:
                         if(!basePassed)throw new InvalidOperationException("基础配置尚未保存，请先重试基础初始化。");
-                        stage.message=components.ChromeDevTools(()=>{browserToolsBackup();});
+                        stage.message=components.ChromeDevTools(()=>{ensureBackup();});
                         break;
                     }
                     if(stage.state==null){stage.state="complete";if(stage.message==null)stage.message=stage.stageId=="cli"?"已核对保存的 CLI 选择："+Label(mode)+"；重新打开 Codex 后使用":stage.stageId=="browser"?"浏览器组件已检查；可在对话里测试连接":stage.stageId=="base"?"所选配置与组件检查完成；真实环境运行状态待验收":"完成";}

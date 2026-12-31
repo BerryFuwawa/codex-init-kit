@@ -74,6 +74,10 @@ public sealed class NativeInitializer {
             app=DesktopOptional();NativeProcessWorkflow.EnsureStopped(paths,app,services.Processes,options.AllowClose,options.ApprovedProcesses,services.Log);EnsureNoRunning(app);result.Add("前置检查","complete","应用已退出，初始化目标已确认。");
             if(action=="rollback"){
                 var root=sessionRoot??NativeSession.Latest(paths);session=NativeSession.Load(root,paths);EnsureNoRunning(app);
+                if(session.threadModels!=null){
+                    var restored=session.threadModels.Restore(paths.Home);
+                    result.Add("对话模型","complete",restored);
+                }
                 session.Restore(services.Registry,preserveCli?paths.LegacyCli:null);
                 result.session=root;result.Add("回滚","complete",preserveCli?"已恢复配置备份，保留当前 CLI 类型。CUA 和已创建目录不在此回滚范围。":"原文件字节、不存在状态与已记录用户环境已恢复；CUA 和已创建目录不在此回滚范围。");result.state="complete";WriteResult(result);return result;
             }

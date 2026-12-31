@@ -7,6 +7,7 @@ internal static partial class NativeDesktopTests {
     static void Assert(bool value,string message){if(!value)throw new InvalidDataException(message);}
     static void Check(string name,Action body){try{body();checks[name]=true;}catch(Exception ex){checks[name]=false;failures.Add(name+"："+ex);}}
     internal static int Run(string outputRoot){root=Path.GetFullPath(outputRoot);Directory.CreateDirectory(root);checks.Clear();failures.Clear();
+        VerifyThreadModels();
         Check("初始化仅在选中时开启远控转发，并可单独重试",()=>{
             var f=new Fixture();
             var settings=Settings();
@@ -797,6 +798,75 @@ Check("代理文件一致仍补齐桌面持久代理",()=>{var f=new Fixture();v
  const string KnownAlgorithm="const required=[\"manifest.json\",\"bin/node.exe\",\"bin/node_repl.exe\"];function rid(items){let hash=(0,crypto.createHash)(\"sha256\");for(let item of items)hash.update(item.executableName),hash.update(\"\\0\"),hash.update(item.digest),hash.update(\"\\0\");return hash.digest(\"hex\")}rid(files).slice(0,16);(0,crypto.createHash)(\"sha256\").update((0,fs.readFileSync)(file)).digest(\"hex\");";
     static void ClipboardButton(){if(System.Windows.Application.Current==null)new System.Windows.Application{ShutdownMode=System.Windows.ShutdownMode.OnExplicitShutdown};var window=new MainWindow(true);var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;var type=typeof(MainWindow);try{type.GetField("chineseLogText",flags).SetValue(window,"完整中文日志");type.GetField("rawLogText",flags).SetValue(window,"raw log");type.GetMethod("Navigate",flags).Invoke(window,new object[]{"日志"});type.GetMethod("UpdateLogView",flags).Invoke(window,null);int writes=0;string received=null;window.ClipboardWriter=value=>{if(++writes<3)throw new System.Runtime.InteropServices.ExternalException("busy",unchecked((int)0x800401D0));received=value;};window.ClipboardDelay=ms=>System.Threading.Tasks.Task.FromResult(0);var button=InitializationFlowTests.Descendants<System.Windows.Controls.Button>((System.Windows.DependencyObject)window.Content).Single(x=>Convert.ToString(x.Content)=="复制日志");button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));Assert(received=="完整中文日志"&&writes==3,"log clipboard button");window.ClipboardWriter=value=>received=value;type.GetField("showRawLog",flags).SetValue(window,true);type.GetMethod("UpdateLogView",flags).Invoke(window,null);button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));Assert(received=="raw log","raw log clipboard selection");window.ClipboardWriter=value=>{throw new System.Runtime.InteropServices.ExternalException("busy",unchecked((int)0x800401D0));};button.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));Assert(((System.Windows.Controls.TextBlock)type.GetField("banner",flags).GetValue(window)).Text.Contains("剪贴板"),"busy clipboard banner");}finally{window.Close();}}
     static void TaskDefinitionParse(){object service=null,definition=null;try{service=Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service",true));service.GetType().InvokeMember("Connect",System.Reflection.BindingFlags.InvokeMethod,null,service,new object[0]);definition=service.GetType().InvokeMember("NewTask",System.Reflection.BindingFlags.InvokeMethod,null,service,new object[]{0});var xml=NativeDesktopComponents.TaskXml(@"C:\中文\CodexInitKit.Guard.exe",System.Security.Principal.WindowsIdentity.GetCurrent().User.Value);definition.GetType().InvokeMember("XmlText",System.Reflection.BindingFlags.SetProperty,null,definition,new object[]{xml});var parsed=Convert.ToString(definition.GetType().InvokeMember("XmlText",System.Reflection.BindingFlags.GetProperty,null,definition,new object[0]));Assert(parsed.Contains("--native-guard"),"task parsed action");}finally{if(definition!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(definition);if(service!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(service);}}
+    static void TestThreadLogin(Fixture f,string user,string account){
+        var payload=NativeData.Json.Serialize(new Dictionary<string,object>{{"https://api.openai.com/auth",new{chatgpt_account_id=account,chatgpt_user_id=user}}});
+        var jwt="test."+Convert.ToBase64String(Encoding.UTF8.GetBytes(payload)).TrimEnd('=').Replace('+','-').Replace('/','_')+".test";
+        NativeData.Write(Path.Combine(f.P.Home,"auth.json"),NativeData.Json.Serialize(new{auth_mode="chatgpt",tokens=new{account_id=account,id_token=jwt}}));
+    }
+    static string TestThreadStore(Fixture f){
+        TestThreadLogin(f,"person","workspace");
+        var dbFile=Path.Combine(f.P.Home,"state_5.sqlite");
+        NativeData.WriteBytes(dbFile,new byte[0]);
+        using(var db=new ThreadDatabase(dbFile,true)){
+            db.Run("CREATE TABLE threads(id TEXT PRIMARY KEY,creator_account_id TEXT DEFAULT 'workspace',creator_user_id TEXT DEFAULT 'person',source TEXT DEFAULT 'vscode',thread_source TEXT DEFAULT 'user',agent_role TEXT,agent_path TEXT,model_provider TEXT DEFAULT 'openai',model TEXT DEFAULT 'gpt-6.1-sol',reasoning_effort TEXT DEFAULT 'high',archived INTEGER DEFAULT 0,title TEXT DEFAULT '📌 项目',is_pinned INTEGER DEFAULT 1,updated_at INTEGER DEFAULT 123,project_id TEXT DEFAULT 'project')");
+            db.Run("INSERT INTO threads(id,archived) VALUES('active',0),('archive',1)");
+            db.Run("INSERT INTO threads(id,creator_account_id,creator_user_id) VALUES('other','another','person'),('member','workspace','other'),('missing',NULL,'person'),('unknown','workspace',NULL)");
+            db.Run("INSERT INTO threads(id,thread_source) VALUES('bot','subagent'),('review','guardian_review')");
+            db.Run("INSERT INTO threads(id,model,reasoning_effort) VALUES('same','gpt-6.3-astra','medium'),('unset',NULL,NULL)");
+        }
+        return dbFile;
+    }
+    static Dictionary<string,object> ThreadSettings(Fixture f){
+        string scope;
+        var preview=ThreadModelBackup.Preview(f.P.Home,"gpt-6.3-astra","medium",out scope);
+        Assert(preview.Contains("共 4 条")&&preview.Contains("归档 1 条")&&preview.Contains("更新 3 条"),preview);
+        var s=Settings();s[ThreadModelBackup.Option]=scope;s["parentModel"]="gpt-6.3-astra";s["parentEffort"]="medium";
+        return s;
+    }
+    static int ThreadCount(string path,string clause){
+        int count=-1;
+        using(var db=new ThreadDatabase(path,false))db.Run("SELECT count(*) FROM threads WHERE "+clause,row=>count=Int32.Parse(ThreadDatabase.Text(row,0)));
+        return count;
+    }
+    static void VerifyThreadModels(){
+        Check("对话覆盖默认关闭，只对当前账号生效，包含归档并保留其他字段",()=>{
+            var f=new Fixture();var path=TestThreadStore(f);
+            Assert(f.Run(Settings(),false)==0&&ThreadCount(path,"model='gpt-6.3-astra'")==1,"default");
+            var s=ThreadSettings(f);
+            Assert(f.Run(s,false)==0,String.Join("\n",f.Log));
+            Assert(ThreadCount(path,"model='gpt-6.3-astra' AND reasoning_effort='medium' AND id IN ('archive','active','unset','same')")==4,"owned");
+            Assert(ThreadCount(path,"model='gpt-6.1-sol' AND reasoning_effort='high'")==6,"unowned");
+            Assert(ThreadCount(path,"project_id='project' AND is_pinned=1 AND updated_at=123 AND title='📌 项目'")==10,"metadata");
+            var session=Core.Value(f.Result(),"session","");
+            Assert(NativeSession.Load(session,f.P).threadModels.previous.Count==3,"backup");
+            var progress=new InitializationProgress();progress.Reset(s,false);progress.Finish(f.Result());
+            Assert(progress.Stages.Single(x=>x.Id==ThreadModelBackup.Stage).State=="complete","progress");
+            using(var db=new ThreadDatabase(path,true))db.Run("UPDATE threads SET reasoning_effort='low' WHERE id='active'");
+            TestThreadLogin(f,"person","other");
+            var init=new NativeInitializer(f.P,f.Services);
+            Assert(init.Run("rollback",new NativeOptions{Confirm=true},session,true).state!="complete"&&ThreadCount(path,"model='gpt-6.3-astra'")==4,"foreign rollback");
+            TestThreadLogin(f,"person","workspace");
+            Assert(init.Run("rollback",new NativeOptions{Confirm=true},session,true).state=="complete","restore");
+            Assert(ThreadCount(path,"model IS NULL AND reasoning_effort IS NULL")==1&&ThreadCount(path,"id='archive' AND archived=1 AND model='gpt-6.1-sol' AND reasoning_effort='high'")==1&&ThreadCount(path,"id='active' AND reasoning_effort='low'")==1,"restore conflict");
+        });
+        Check("账号切换、归属缺失或未登录时停止覆盖",()=>{
+            var f=new Fixture();var path=TestThreadStore(f);var s=ThreadSettings(f);
+            TestThreadLogin(f,"different","workspace");
+            Assert(f.Run(s,false)!=0&&ThreadCount(path,"model='gpt-6.3-astra'")==1,"account changed");
+            NativeData.Write(Path.Combine(f.P.Home,"auth.json"),"{}");
+            try{ThreadSettings(f);throw new InvalidDataException("unknown owner accepted");}catch(InvalidOperationException){}
+        });
+        Check("对话更新失败时整批撤销，重试后不重复更新",()=>{
+            var f=new Fixture();var path=TestThreadStore(f);var s=ThreadSettings(f);
+            using(var db=new ThreadDatabase(path,true))db.Run("CREATE TRIGGER block BEFORE UPDATE ON threads WHEN OLD.id='archive' BEGIN SELECT RAISE(ABORT,'test'); END");
+            Assert(f.Run(s,false)==2&&ThreadCount(path,"model='gpt-6.3-astra'")==1,"partial write");
+            Assert(NativeSession.Load(Core.Value(f.Result(),"session",""),f.P).threadModels==null,"failed update exposed a restore action");
+            using(var db=new ThreadDatabase(path,true))db.Run("DROP TRIGGER block");
+            s["retryStages"]=ThreadModelBackup.Stage;
+            Assert(f.Run(s,false)==0&&ThreadCount(path,"model='gpt-6.3-astra'")==4,"retry");
+            Assert(f.Run(s,false)==0&&String.IsNullOrEmpty(Core.Value(f.Result(),"session","")),"duplicate backup");
+        });
+    }
     static Dictionary<string,object> Settings(){var s=Core.NormalizeOptions(null);s["cuaRepair"]=false;return s;}
     sealed class RegistryFake:INativeRegistry {internal Dictionary<string,RegistryValueState> V=new Dictionary<string,RegistryValueState>();public RegistryValueState Get(string k){return V.ContainsKey(k)?V[k]:new RegistryValueState{Exists=false};}public RegistryValueState GetMachine(string k){return new RegistryValueState{Exists=false};}public void Set(string k,RegistryValueState v){V[k]=v;}}
     sealed class DesktopFake:INativeDesktop {internal OfficialDesktop App;internal int Lookups;public OfficialDesktop Discover(){Lookups++;return App;}}

@@ -278,6 +278,7 @@ public partial class MainWindow {
                                 PresentResultDialog(CreatePlaywrightExtensionDialog(false,true));
                                 return;
                             }
+                            ReviewThreadModels(Native.NativePaths.CodexHome());
                             CancelModelRefresh();
                             wizard=1;
                             Navigate("初始化");
@@ -293,6 +294,7 @@ public partial class MainWindow {
         }else if(wizard==1){
             var p=Card("配置确认","");AddChangeSummary(p);Pair(p,"工作目录",WorkspaceDirectoryLabel());Pair(p,"代理",ProxySummary());Pair(p,"远控转发",RelaySummary());Pair(p,ParentModelLabel,ModelSettingLabel(parentModel.SelectedItem,parentEffort.SelectedItem));Pair(p,"子代理",subagents.IsChecked==true?(AutoAssign?AutoAssignLabel:ModelSettingLabel(childModel.SelectedItem,childEffort.SelectedItem)):"关闭");
             if(subagents.IsChecked==true)Pair(p,MaxConcurrentSubagentsLabel,lastMaxConcurrentSubagents.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if(coverThreads.IsChecked==true)Pair(p,Native.ThreadModelBackup.Label,threadPreview);
             Pair(p,"浏览器工具",BrowserToolsSelection());
             if(PlaywrightEnabledForReview()){
                 var browser=ReadPlaywrightBrowserChoice();

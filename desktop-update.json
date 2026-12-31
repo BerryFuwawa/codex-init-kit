@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "repository": "BerryFuwawa/codex-init-kit",
-  "version": "2.5.6",
-  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.6/CodexInitKit.exe",
-  "sha256": "e402ea7423393612e50e81eef1db8dd7630e39ad48214095f94d9d5a34abfe20",
-  "notes": "优化切换代理节点后的 Chrome 重连，减少重复开页和授权提示。多个对话可并行打开不同网站，同一网站的不同单据可按完整网址区分。加强未保存内容保护，减少误关标签页和操作错页。"
+  "version": "2.5.7",
+  "url": "https://github.com/BerryFuwawa/codex-init-kit/releases/download/v2.5.7/CodexInitKit.exe",
+  "sha256": "c103caa41f13e3bf33c5d3b0a3ef8ae67f8668ea1f3697ab938522f080864292",
+  "notes": "新增「覆盖所有目前对话」，默认关闭。勾选后可统一当前账号在本机的 Codex 对话模型和思考强度，含已归档对话。修改前自动备份，回滚时保留之后手动调整的对话设置。"
 }

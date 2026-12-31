@@ -36,6 +36,8 @@ public partial class MainWindow : Window {
     readonly TextBlock proxyPortNotice=new TextBlock();
     string customProxyPort="";
     readonly TextBox proxyHost=new TextBox();
+    readonly CheckBox coverThreads=new CheckBox();
+    string threadScope,threadPreview;
     readonly CheckBox guard=new CheckBox();
     readonly CheckBox remoteRelay=new CheckBox(),proxyEnabled=new CheckBox(),folderManagement=new CheckBox(),subagents=new CheckBox(),cuaRepair=new CheckBox();
     readonly CheckBox browserRepair=new CheckBox(),officialCliUpdate=new CheckBox(),officialCliAutoUpdate=new CheckBox(),desktopUpdate=new CheckBox();
@@ -90,6 +92,11 @@ public partial class MainWindow : Window {
         proxyHost.Text="192.168.1.20";var settings=Options();if(Convert.ToString(settings["proxyHost"])!="192.168.1.20")throw new InvalidOperationException("Custom proxy host was not preserved");
         proxyHost.Text="not-an-ip";var rejected=false;try{Options();}catch{rejected=true;}if(!rejected)throw new InvalidOperationException("Unsafe proxy host accepted");
         proxyEnabled.IsChecked=false;port.Text="invalid";proxyHost.Text="not-an-ip";settings=Options();if(Port()!=0||port.IsEnabled||proxyHost.IsEnabled||Convert.ToString(settings["proxyHost"])!="")throw new InvalidOperationException("Disabled proxy did not ignore its fields");proxyEnabled.IsChecked=true;port.Text="10808";proxyHost.Text="";
+        if(coverThreads.IsChecked!=false||Options().ContainsKey(Native.ThreadModelBackup.Option))throw new InvalidDataException("对话覆盖必须默认关闭");
+        coverThreads.IsChecked=true;threadScope="test";threadPreview="示例范围";
+        if(!Options().ContainsKey(Native.ThreadModelBackup.Option)||!InitSummary().Contains("示例范围"))throw new InvalidDataException("对话覆盖未加入确认");
+        coverThreads.IsChecked=false;
+        if(threadScope!=null||Options().ContainsKey(Native.ThreadModelBackup.Option))throw new InvalidDataException("取消覆盖未清除账号范围");
         var defaults=Options();if(Convert.ToString(defaults["parentModel"])!="gpt-6.2-sol"||Convert.ToString(defaults["parentEffort"])!="medium"||!parentModel.IsEnabled||!parentEffort.IsEnabled||childModel.IsEnabled||childEffort.IsEnabled)throw new InvalidOperationException("Default parent model must be directly editable while subagents stay disabled");
         if(!parentModel.IsEnabled||!parentEffort.IsEnabled||childModel.IsEnabled||childEffort.IsEnabled)throw new InvalidOperationException("Disabled subagents allowed child selection");
         subagents.IsChecked=true;if(!childModel.IsEnabled||childEffort.IsEnabled||!AutoAssign)throw new InvalidOperationException("Default automatic assignment unavailable");parentModel.SelectedItem="gpt-6-astra";childModel.SelectedItem="gpt-6-luna";parentEffort.SelectedItem="ultra";childEffort.SelectedItem="high";settings=Options();if(Convert.ToString(settings["parentModel"])!="gpt-6-astra"||Convert.ToString(settings["childModel"])!="gpt-6-luna"||Convert.ToString(settings["parentEffort"])!="ultra"||Convert.ToString(settings["childEffort"])!="high"||parentModel.IsEditable||childModel.IsEditable||!InitSummary().Contains("GPT 6 Luna / 高（High）"))throw new InvalidOperationException("Preset model selection failed");
@@ -166,6 +173,14 @@ public partial class MainWindow : Window {
             GoToConfigurationStep(step);
             RenderView(directory,"初始化-"+new[]{"网络与转发","功能选择","模型设置","工作区与目录"}[step],1000,740);
             if(step==FeaturesStep)RenderView(directory,"窄屏功能选择",800,540);
+            if(step==ModelsStep){
+                coverThreads.IsChecked=true;
+                RenderView(directory,Native.ThreadModelBackup.Label,1000,740);
+                RenderView(directory,"窄屏对话模型",800,540);
+                threadPreview="当前账号共 12 条（含已归档 3 条），需更新 8 条。仅修改模型和思考强度，修改前自动备份。";
+                wizard=1;Navigate("初始化");RenderView(directory,"覆盖对话确认示例",1000,740);
+                coverThreads.IsChecked=false;
+            }
         }
         wizard=1;Navigate("初始化");RenderView(directory,"初始化-确认",1000,740);
         initializationProgress.Reset(Options(),true);foreach(var stage in initializationProgress.Stages.Take(3))stage.State="complete";initializationProgress.Stages[3].State="running";initializationProgress.Stages[3].Detail=initializationProgress.Stages[3].Title;busy=true;activeOperation="initialize";wizard=2;Navigate("初始化");RenderView(directory,"初始化-执行",1000,740);
@@ -239,6 +254,12 @@ public partial class MainWindow : Window {
         folderManagement.Checked+=(s,e)=>FolderManagementChanged();
         folderManagement.Unchecked+=(s,e)=>FolderManagementChanged();
         UpdateWorkspaceDriveHint();
+        coverThreads.Content=Native.ThreadModelBackup.Label;
+        coverThreads.Style=(Style)Resources["KitCheck"];
+        coverThreads.IsChecked=false;
+        coverThreads.VerticalAlignment=VerticalAlignment.Center;
+        coverThreads.ToolTip="仅本次生效。包含当前账号已归档的 Codex 对话，仅修改模型和思考强度。";
+        coverThreads.Unchecked+=(s,e)=>{threadScope=null;threadPreview=null;};
         githubMirrors.Content="自动使用 GitHub 镜像";githubMirrors.Style=(Style)Resources["KitCheck"];
         githubCustomMirror.Style=(Style)Resources["KitInput"];githubCustomMirror.ToolTip="可填写镜像的 HTTPS 地址，例如 https://example.com/proxy/";
         var network=new GitHubNetworkOptions();if(!preview)try{network=GitHubNetworkOptions.Load(Core.NetworkSettingsPath);}catch(Exception ex){networkSettingsError="下载设置未能读取，请重新保存："+ex.Message;}
@@ -383,7 +404,7 @@ public partial class MainWindow : Window {
     void Navigate(string name){ShowPage(name,0);}
     void ShowPage(string name,int direction){
         bool enteringBackups=name=="备份与回滚"&&page!=name;
-        RememberReading();pageScroll.StopAnimation();logViewport.Detach();if(githubViewport!=null)githubViewport.Detach();wizardActions.Children.Clear();wizardActions.Visibility=Visibility.Collapsed;workspaceTabSlot=null;featuresContinue=null;workspaceContinue=null;workspaceDrivePlaceholder=null;foreach(var control in new FrameworkElement[]{drive,workspaceDriveHint,port,proxyPortPreset,proxyPortNotice,proxyHost,guard,log,githubMirrors,githubCustomMirror,githubLogView,proxyEnabled,remoteRelay,folderManagement,credentialManagement,credentialManagementHint,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,cliNative,cliStandalone,cliDetectionHint,parentModel,childModel,parentEffort,childEffort,maxConcurrentSubagentsInput,maxConcurrentSubagentsError,modelCheck}) { var parent=control.Parent as Panel; if(parent!=null)parent.Children.Remove(control);else{var holder=control.Parent as ContentControl;if(holder!=null&&holder.Content==control)holder.Content=null;} } if(name=="初始化"&&page!=name&&wizard==0&&configurationTab!=NetworkStep)RefreshRelayChoice();page=name;content.Children.Clear();pageNavigation.Children.Clear();stageProgress=null;heading.Text=name;if(pageHeadingIcon!=null)pageHeadingIcon.Data=UiIcons.For(name,true);foreach(var b in navigation){var active=Convert.ToString(b.Content)==name;b.Background=active?MorandiTheme.Selection:Brushes.Transparent;b.Foreground=active?Accent:MutedBrush;b.BorderBrush=active?MorandiTheme.Accent:Brushes.Transparent;b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;}
+        RememberReading();pageScroll.StopAnimation();logViewport.Detach();if(githubViewport!=null)githubViewport.Detach();wizardActions.Children.Clear();wizardActions.Visibility=Visibility.Collapsed;workspaceTabSlot=null;featuresContinue=null;workspaceContinue=null;workspaceDrivePlaceholder=null;foreach(var control in new FrameworkElement[]{drive,workspaceDriveHint,port,proxyPortPreset,proxyPortNotice,proxyHost,guard,log,githubMirrors,githubCustomMirror,githubLogView,proxyEnabled,remoteRelay,folderManagement,credentialManagement,credentialManagementHint,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,cliNative,cliStandalone,cliDetectionHint,parentModel,childModel,parentEffort,childEffort,coverThreads,maxConcurrentSubagentsInput,maxConcurrentSubagentsError,modelCheck}) { var parent=control.Parent as Panel; if(parent!=null)parent.Children.Remove(control);else{var holder=control.Parent as ContentControl;if(holder!=null&&holder.Content==control)holder.Content=null;} } if(name=="初始化"&&page!=name&&wizard==0&&configurationTab!=NetworkStep)RefreshRelayChoice();page=name;content.Children.Clear();pageNavigation.Children.Clear();stageProgress=null;heading.Text=name;if(pageHeadingIcon!=null)pageHeadingIcon.Data=UiIcons.For(name,true);foreach(var b in navigation){var active=Convert.ToString(b.Content)==name;b.Background=active?MorandiTheme.Selection:Brushes.Transparent;b.Foreground=active?Accent:MutedBrush;b.BorderBrush=active?MorandiTheme.Accent:Brushes.Transparent;b.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;}
         foreach(var section in navigationSections.Values.Distinct())section.Foreground=navigationSections.ContainsKey(name)&&navigationSections[name]==section?Accent:MutedBrush;
         if(name=="概览")Overview();else if(name=="初始化")Wizard();else if(name=="连接与修复")RepairPage();else if(name=="CLI 管理")CliPage();else if(name=="备份与回滚")BackupPage();else if(name=="更新与下载")Updates();else LogsPage();
         if(log.Parent!=null){UpdateLogView();logViewport.Attach();}if(githubLogView.Parent!=null&&githubViewport!=null)githubViewport.Attach();UpdateBusyControls();ApplyCompactLayout();Motion.Enter(content,preview,220,direction);
@@ -456,6 +477,7 @@ public partial class MainWindow : Window {
         parentEffort.SelectedItem=entry.Efforts.Contains(preferred)?preferred:entry.Efforts.Contains(entry.DefaultEffort)?entry.DefaultEffort:entry.Efforts[0];
     }
     void ResetModelSettings(){
+        coverThreads.IsChecked=false;
         parentModel.SelectedItem=DefaultAvailableParent();
         childModel.SelectedItem=AutoAssignLabel;
         maxConcurrentSubagentsInput.Text=Native.NativeOptions.DefaultMaxConcurrentSubagents.ToString(CultureInfo.InvariantCulture);
@@ -521,7 +543,15 @@ public partial class MainWindow : Window {
     }
     string Model(ComboBox input,string fallback){var value=Convert.ToString(input.SelectedItem);if(!modelCatalog.Models.ContainsKey(value))throw new InvalidOperationException("请从下拉框选择模型。");return value;}
     string ProxyHost() { if(proxyEnabled.IsChecked!=true)return "";var text=(proxyHost.Text??"").Trim();if(text.Length==0)return Core.DefaultProxyHost;System.Net.IPAddress address;if(!System.Net.IPAddress.TryParse(text,out address))throw new InvalidOperationException("代理 IP 必须是有效的 IPv4 或 IPv6 地址。");return address.ToString(); }
-    Dictionary<string,object> Options(){if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);var p=Model(parentModel,Core.DefaultParentModel);var pe=Effort(parentEffort,Core.DefaultParentEffort);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);var ce=AutoAssign?Core.DefaultChildEffort:Effort(childEffort,Core.DefaultChildEffort);modelCatalog.Check(p,pe);if(subagents.IsChecked==true&&!AutoAssign)modelCatalog.Check(c,ce);return new Dictionary<string,object>{{"proxyHost",ProxyHost()},{"remoteRelay",proxyEnabled.IsChecked==true && remoteRelay.IsChecked==true},{"folderManagement",folderManagement.IsChecked==true},{"credentialManagement",credentialManagement.IsChecked==true},{"antiOverDefense",antiOverDefense.IsChecked==true},{"workJournal",workJournal.IsChecked==true},{"commandLineFirst",commandLineFirst.IsChecked==true},{"openSourceReference",openSourceReference.IsChecked==true},{"memories",memories.IsChecked==true},{"githubMirrorEnabled",githubMirrors.IsChecked==true},{"customGithubMirror",NetworkOptions().customGithubMirror},{"subagents",subagents.IsChecked==true},{"cuaRepair",cuaRepair.IsChecked==true},{"browserRepair",browserRepair.IsChecked==true},{"playwrightCli",playwrightCli.IsChecked==true||playwrightRulesPending},{"chromeDevToolsMcp",chromeDevToolsMcp.IsChecked==true},{"officialCliUpdate",officialCliUpdate.IsChecked==true},{OfficialCliAutoUpdate.Option,officialCliAutoUpdate.IsChecked==true},{"desktopUpdate",desktopUpdate.IsChecked==true},{"cliMode",cliChoiceManual?(cliStandalone.IsChecked==true?"official-standalone":"desktop-native"):"auto"},{"parentModel",p},{"parentEffort",pe},{"maxConcurrentSubagents",ReadMaxConcurrentSubagents()},{"childAutoAssign",AutoAssign},{"childModel",c},{"childEffort",ce}};}
+    void ReviewThreadModels(string home){
+        threadScope=null;threadPreview=null;
+        if(coverThreads.IsChecked!=true)return;
+        threadPreview=Native.ThreadModelBackup.Preview(home,Model(parentModel,Core.DefaultParentModel),Effort(parentEffort,Core.DefaultParentEffort),out threadScope);
+    }
+    Dictionary<string,object> Options(){if(modelSettingsError.Length>0)throw new InvalidOperationException(modelSettingsError);var p=Model(parentModel,Core.DefaultParentModel);var pe=Effort(parentEffort,Core.DefaultParentEffort);var c=AutoAssign?Core.DefaultChildModel:Model(childModel,Core.DefaultChildModel);var ce=AutoAssign?Core.DefaultChildEffort:Effort(childEffort,Core.DefaultChildEffort);modelCatalog.Check(p,pe);if(subagents.IsChecked==true&&!AutoAssign)modelCatalog.Check(c,ce);var selected=new Dictionary<string,object>{{"proxyHost",ProxyHost()},{"remoteRelay",proxyEnabled.IsChecked==true && remoteRelay.IsChecked==true},{"folderManagement",folderManagement.IsChecked==true},{"credentialManagement",credentialManagement.IsChecked==true},{"antiOverDefense",antiOverDefense.IsChecked==true},{"workJournal",workJournal.IsChecked==true},{"commandLineFirst",commandLineFirst.IsChecked==true},{"openSourceReference",openSourceReference.IsChecked==true},{"memories",memories.IsChecked==true},{"githubMirrorEnabled",githubMirrors.IsChecked==true},{"customGithubMirror",NetworkOptions().customGithubMirror},{"subagents",subagents.IsChecked==true},{"cuaRepair",cuaRepair.IsChecked==true},{"browserRepair",browserRepair.IsChecked==true},{"playwrightCli",playwrightCli.IsChecked==true||playwrightRulesPending},{"chromeDevToolsMcp",chromeDevToolsMcp.IsChecked==true},{"officialCliUpdate",officialCliUpdate.IsChecked==true},{OfficialCliAutoUpdate.Option,officialCliAutoUpdate.IsChecked==true},{"desktopUpdate",desktopUpdate.IsChecked==true},{"cliMode",cliChoiceManual?(cliStandalone.IsChecked==true?"official-standalone":"desktop-native"):"auto"},{"parentModel",p},{"parentEffort",pe},{"maxConcurrentSubagents",ReadMaxConcurrentSubagents()},{"childAutoAssign",AutoAssign},{"childModel",c},{"childEffort",ce}};
+        if(coverThreads.IsChecked==true&&threadScope!=null)selected[Native.ThreadModelBackup.Option]=threadScope;
+        return selected;
+    }
     Dictionary<string,object> ProxyOptions(){return new Dictionary<string,object>{{"proxyHost",ProxyHost()},{"githubMirrorEnabled",githubMirrors.IsChecked==true},{"customGithubMirror",NetworkOptions().customGithubMirror}};}
     GitHubNetworkOptions NetworkOptions(){return new GitHubNetworkOptions{githubMirrorEnabled=githubMirrors.IsChecked==true,customGithubMirror=githubMirrors.IsChecked==true?GitHubNetworkOptions.NormalizePrefix(githubCustomMirror.Text):""};}
     string ModelChecks(Dictionary<string,object> options){return modelCatalog.Source+"\n"+modelCatalog.Check(Convert.ToString(options["parentModel"]),Convert.ToString(options["parentEffort"]))+(subagents.IsChecked==true&&!AutoAssign?"\n"+modelCatalog.Check(Convert.ToString(options["childModel"]),Convert.ToString(options["childEffort"])):"")+"\n核对结果不代表账号实时调用权限。";}
@@ -567,7 +597,7 @@ public partial class MainWindow : Window {
         return remoteRelay.IsChecked==true ? "通过 "+ProxySummary()+" 转发，安装 Windows 服务并设置 chatgpt.com 的系统 hosts 映射" : "跳过安装";
     }
     static string ModelSettingLabel(object model,object effort){return ModelLabels.Display(Convert.ToString(model))+" / "+EffortLabels.Display(Convert.ToString(effort));}
-    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"在工作盘创建目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入开发与交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\n电脑操作检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n"+OfficialCliAutoUpdate.Label+"："+(officialCliAutoUpdate.IsChecked==true?"启用":"停用")+"\n"+OfficialDesktopInstaller.UpdateAction+"："+(desktopUpdate.IsChecked==true?"发现新版时在最后一步使用官网安装器":"跳过")+"\n执行顺序：前置检查 → 配置、目录及电脑操作 → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具 → 桌面更新。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
+    string InitSummary() {var options=Options();var child=ModelSettingLabel(options["childModel"],options["childEffort"]);return "工作区："+WorkspaceDirectoryLabel()+"\n"+ParentModelLabel+"："+ModelSettingLabel(options["parentModel"],options["parentEffort"])+(coverThreads.IsChecked==true?"\n"+Native.ThreadModelBackup.Label+"："+threadPreview:"")+"\n子代理："+(AutoAssign?(subagents.IsChecked==true?AutoAssignLabel:"关闭，保留自动指派"):subagents.IsChecked==true?child:"关闭，不写入子代理规则；保留模型设置 "+child)+"\n"+MaxConcurrentSubagentsLabel+"："+options["maxConcurrentSubagents"]+(subagents.IsChecked==true?"":"（保留设置）")+"\n本次保存的 CLI 选择："+CliChoiceSummary()+"\n代理："+ProxySummary()+"\n远控转发："+RelaySummary()+"\n文件夹管理："+(folderManagement.IsChecked==true?"在工作盘创建目录":"跳过")+"\n防止过度防御："+(antiOverDefense.IsChecked==true?"写入开发与交付规则":"跳过")+"\n按需笔记与文档管理："+(workJournal.IsChecked==true?"写入 Markdown 笔记、文档与索引规则":"跳过")+"\n优先使用命令行："+(commandLineFirst.IsChecked==true?"写入 CLI 与 PowerShell 优先规则":"跳过")+"\nCodex 记忆："+(memories.IsChecked==true?"开启生成和使用":"关闭，保留已有记忆文件")+"\n开发时参考开源案例："+(openSourceReference.IsChecked==true?"写入开源参考规则":"关闭并移除本工具写入的开源参考规则")+"\nGitHub 下载："+(githubMirrors.IsChecked==true?"官方 → 自定义 → 内置 10 个镜像":"仅使用官方地址")+"\n电脑操作检查与修复："+(cuaRepair.IsChecked==true?"按需执行":"跳过")+"\nCLI 启动保护与修复："+(guard.IsChecked==true?"安装，包含登录自动维护；开始执行前申请管理员权限":"跳过")+"\n浏览器组件检查："+(browserRepair.IsChecked==true?"校验并按需恢复官方组件":"跳过")+"\n浏览器工具："+BrowserToolsSelection()+"\n更新官方CLI："+(officialCliUpdate.IsChecked==true?"更新独立组件":"跳过更新；如所选组件缺失仍会准备")+"\n"+OfficialCliAutoUpdate.Label+"："+(officialCliAutoUpdate.IsChecked==true?"启用":"停用")+"\n"+OfficialDesktopInstaller.UpdateAction+"："+(desktopUpdate.IsChecked==true?"发现新版时在最后一步使用官网安装器":"跳过")+"\n执行顺序：前置检查 → 配置、目录及电脑操作 → 可选远控转发 → 独立 CLI 更新 → 可选保护 → CLI 选择 → 浏览器组件检查 → 可选浏览器工具 → 桌面更新。未完成项目可单独重试。\n"+ModelChecks(options)+"\n先检查差异，仅更新所选功能管理的配置和规则；相同内容跳过。原有权限、自定义配置、登录和用户资料保留。电脑名称和允许控制由你在 Codex/Work 中设置。完整初始化开始前确认关闭 Codex；变更前备份，未完成项可单独重试。";}
     void ActionCard(string title,string description,string label,string op,bool danger) {
         var p=Card(title,description); p.Children.Add(Button(label,async()=>await Run(op,title,true),!danger));
     }
@@ -655,6 +685,7 @@ public partial class MainWindow : Window {
         } catch(Exception ex){if(preview){banner.Text=DesktopLocalization.ExceptionText(ex);}else Error(ex);}
         finally {busy=false;activeOperation="";UpdateBusyControls();}
         if(!proceed){initializationRequest=null;wizard=1;Navigate("初始化");return;}
+        coverThreads.IsChecked=false;
         wizard=2;Navigate("初始化");
         options["allowCloseRunningApp"]=allowClose;
         await Run("initialize","初始化",false,options);
@@ -663,6 +694,8 @@ public partial class MainWindow : Window {
     async Task RetryIncompleteInitialization(){
         if(busy||lastInitializationOptions==null||incompleteInitializationStages.Length==0)return;
         pendingInitializationRetry=new Dictionary<string,object>(lastInitializationOptions);
+        if(!incompleteInitializationStages.Contains(Native.ThreadModelBackup.Stage)&&!incompleteInitializationStages.Contains("preflight"))
+            pendingInitializationRetry.Remove(Native.ThreadModelBackup.Option);
         pendingInitializationRetry["retryContext"]=true;
         if(RequiresFullInitializationRetry())pendingInitializationRetry.Remove("retryStages");
         else pendingInitializationRetry["retryStages"]=String.Join(",",incompleteInitializationStages);
@@ -763,7 +796,7 @@ public partial class MainWindow : Window {
         if(!Directory.Exists(path)){banner.Text="所选备份文件夹已移动或删除，请刷新备份列表。";return;}
         open(path);
     }
-    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复电脑操作组件，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
+    static string RollbackSummary(Dictionary<string,object> entry){return "目标："+(Core.Value(entry,"kind","")=="init"?"初始化配置":"官方独立 CLI")+"\n版本："+Core.Value(entry,"version","版本未记录")+"\n备份 / 缓存时间："+Core.Value(entry,"time","未记录")+"\n位置："+Core.Value(entry,"path","")+"\n\n"+(Core.Value(entry,"kind","")=="init"?"将恢复备份中的配置、代理、全局规则和 PATH，保留当前 CLI 类型。不恢复电脑操作组件，不删除对话或已创建的工作目录。":"将恢复所选的官方独立 CLI 版本，不会降级 Microsoft Store 桌面应用。")+(entry.ContainsKey("hasThreadModels")&&Convert.ToBoolean(entry["hasThreadModels"])?"\n将恢复原账号的对话模型和思考强度，保留后来更改的对话。":"")+"\n请先保存工作并退出 Codex；检测到仍在运行时停止，不强制结束进程。";}
     void BrowserConnection(){
         subtitle.Text="检查并按需恢复官方浏览器电脑操作组件。";
         var environment=Card("浏览器组件", "先检查组件，再用下方的测试指令打开网页。");Pair(environment,"桌面版",Core.Value(status,"desktopVersion","未检测"));Pair(environment,"组件完整性",Core.Value(browserReport,"integrity","尚未检查"));Pair(environment,"组件位置",Core.Value(browserReport,"runtime","尚未检查"));
@@ -798,9 +831,15 @@ public partial class MainWindow : Window {
             Grid.SetColumn(caption,index);Grid.SetColumn(input,index);Grid.SetColumnSpan(input,1);Grid.SetRow(input,1);
             grid.Children.Add(caption);grid.Children.Add(input);
         }
+        if(!isChild){
+            Grid.SetColumn(coverThreads,2);Grid.SetRow(coverThreads,1);
+            coverThreads.Margin=new Thickness(0,0,0,10);
+            grid.Children.Add(coverThreads);
+        }
         grid.SizeChanged+=(s,e)=>{
             if(!e.WidthChanged)return;
             bool compact=e.NewSize.Width<505;
+            if(!isChild)Grid.SetRow(coverThreads,compact?3:1);
             modelColumn.Width=new GridLength(compact?0:1.3,GridUnitType.Star);
             Grid.SetColumnSpan(captions[0],compact?3:1);
             Grid.SetColumnSpan(model,compact?3:1);

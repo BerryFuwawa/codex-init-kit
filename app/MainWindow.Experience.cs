@@ -10,7 +10,7 @@ public partial class MainWindow {
     void UpdateBusyControls(){
         if(!busy)ApplyPendingModels();
         bool locked=busy&&activeOperation=="initialize";
-        foreach(var control in new Control[]{drive,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,guard,cliNative,cliStandalone,parentModel,parentEffort,githubMirrors})control.IsEnabled=!locked;
+        foreach(var control in new Control[]{drive,proxyEnabled,folderManagement,antiOverDefense,workJournal,commandLineFirst,memories,openSourceReference,subagents,cuaRepair,browserRepair,officialCliUpdate,officialCliAutoUpdate,desktopUpdate,guard,cliNative,cliStandalone,parentModel,parentEffort,coverThreads,githubMirrors})control.IsEnabled=!locked;
         UpdateCredentialManagement();
         playwrightCli.IsEnabled=chromeDevToolsMcp.IsEnabled=!locked;
         proxyPortPreset.IsEnabled=port.IsEnabled=proxyHost.IsEnabled=!locked&&proxyEnabled.IsChecked==true;
